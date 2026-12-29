@@ -159,7 +159,11 @@ class SettingsActivity : Activity() {
         startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
             
         }
+                          button(col, "الألعاب") {
+            startActivity(Intent(this@SettingsActivity, GamesActivity::class.java))
+        }  
         setContentView(scroll)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
