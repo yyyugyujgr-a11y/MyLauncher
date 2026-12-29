@@ -1,4 +1,4 @@
-// VERSION 17
+// VERSION 18
 package com.example.mylauncher
 
 import android.app.Activity
@@ -55,6 +55,8 @@ class MainActivity : Activity() {
     private var ctrl: MediaController? = null
     private var notifBox: LinearLayout? = null
     private var battText: TextView? = null
+    private var artView: ImageView? = null
+    private var artKey = ""
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -83,13 +85,39 @@ class MainActivity : Activity() {
             p.getInt("bgMode", 0) + "," + p.getInt("bgColor", Color.BLACK) + "," +
             p.getLong("bgStamp", 0L) + "," + p.getInt("notifStyle", 1) + "," +
             p.getInt("notifCount", 3) + "," + p.getInt("musicStyle", 1) + "," +
-            p.getInt("clockOn", 0) + "," + p.getInt("batOn", 0)
+            p.getInt("clockOn", 0) + "," + p.getInt("batOn", 0) + "," +
+            p.getInt("musicBg", 0)
+    }
+
+    private fun setArt(c: MediaController?) {
+        val v = artView ?: return
+        if (c == null) {
+            if (artKey.isNotEmpty()) {
+                artKey = ""
+                v.visibility = View.GONE
+            }
+            return
+        }
+        val md = c.metadata
+        val key = (md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "") + "|" + c.packageName
+        if (key == artKey) return
+        artKey = key
+        val bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        if (bmp == null) {
+            v.visibility = View.GONE
+        } else {
+            v.setImageBitmap(bmp)
+            v.visibility = View.VISIBLE
+        }
     }
 
     private fun updateMedia() {
         if (!::mediaBar.isInitialized) return
         if (!notifEnabled()) {
             mediaBar.visibility = View.GONE
+            setArt(null)
             return
         }
         try {
@@ -98,6 +126,7 @@ class MainActivity : Activity() {
             val c = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
                 ?: list.firstOrNull()
             ctrl = c
+            setArt(c)
             if (c == null) {
                 mediaBar.visibility = View.GONE
             } else {
@@ -109,6 +138,7 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) {
             mediaBar.visibility = View.GONE
+            setArt(null)
         }
     }
 
@@ -164,6 +194,24 @@ class MainActivity : Activity() {
                 startActivity(Intent(this, NotificationsActivity::class.java))
             }
             box.addView(tv, lp)
+        } else if (style == 3) {
+            for (n in list.take(count)) {
+                val tv = TextView(this)
+                tv.text = "• " + n.title + (if (n.text.isNotEmpty()) ": " + n.text else "")
+                tv.setTextColor(Color.WHITE)
+                tv.textSize = 14f
+                tv.maxLines = 2
+                tv.ellipsize = TextUtils.TruncateAt.END
+                tv.setShadowLayer(6f, 0f, 0f, Color.BLACK)
+                tv.setPadding(dp(8), dp(4), dp(8), dp(4))
+                tv.setOnClickListener {
+                    try {
+                        n.intent?.send()
+                    } catch (e: Exception) {
+                    }
+                }
+                box.addView(tv, lp)
+            }
         } else {
             for (n in list.take(count)) {
                 val card = LinearLayout(this)
@@ -256,6 +304,16 @@ class MainActivity : Activity() {
             }
         } else if (bgMode == 2) {
             outer.setBackgroundColor(bgColor)
+        }
+
+        if (prefs.getInt("musicBg", 0) == 1) {
+            val av = ImageView(this)
+            av.scaleType = ImageView.ScaleType.CENTER_CROP
+            av.setColorFilter(Color.argb(110, 0, 0, 0))
+            av.visibility = View.GONE
+            outer.addView(av, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            artView = av
         }
 
         val root = LinearLayout(this)
