@@ -36,6 +36,11 @@
             android:exported="false"
             android:label="الإشعارات"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+    android:name=".WifiShareActivity"
+    android:exported="false"
+    android:label="مشاركة الواي فاي"
+    android:theme="@android:style/Theme.Material.NoActionBar" />
         <service
             android:name=".NotifService"
             android:exported="true"
