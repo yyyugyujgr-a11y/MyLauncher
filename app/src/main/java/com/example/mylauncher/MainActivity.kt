@@ -217,8 +217,195 @@ class MainActivity : Activity() {
         b.setOnClickListener { action() }
         return b
     }
+        override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+        val prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
+        val cols = prefs.getInt("cols", 5)
+        val iconDp = prefs.getInt("iconDp", 48)
+        val shape = prefs.getInt("shape", 0)
+        val dim = prefs.getInt("dim", Color.parseColor("#66000000"))
+        val bgMode = prefs.getInt("bgMode", 0)
+        val bgColor = prefs.getInt("bgColor", Color.BLACK)
+        val musicStyle = prefs.getInt("musicStyle", 1)
+        val clockOn = prefs.getInt("clockOn", 0) == 1
+        val batOn = prefs.getInt("batOn", 0) == 1
+        sig = prefSig()
+
+        val outer = FrameLayout(this)
+        if (bgMode == 1) {
+            outer.setBackgroundColor(Color.BLACK)
+            val f = File(filesDir, "bg.jpg")
+            if (f.exists()) {
+                val bmp = BitmapFactory.decodeFile(f.path)
+                if (bmp != null) {
+                    val iv = ImageView(this)
+                    iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                    iv.setImageBitmap(bmp)
+                    outer.addView(iv, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT))
+                }
+            }
+        } else if (bgMode == 2) {
+            outer.setBackgroundColor(bgColor)
+        }
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(dim)
+        root.setPadding(
+            dp(8),
+            barSize("status_bar_height") + dp(12),
+            dp(8),
+            barSize("navigation_bar_height") + dp(12)
+        )
+        outer.addView(root, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val topRow = LinearLayout(this)
+        topRow.orientation = LinearLayout.HORIZONTAL
+        topRow.gravity = Gravity.CENTER_VERTICAL
+
+        search = EditText(this)
+        search.hint = "بحث عن تطبيق"
+        search.setHintTextColor(Color.LTGRAY)
+        search.setTextColor(Color.WHITE)
+        search.textSize = 14f
+        search.setSingleLine(true)
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor("#33FFFFFF"))
+        bg.cornerRadius = dp(24).toFloat()
+        search.background = bg
+        search.setPadding(dp(16), dp(8), dp(16), dp(8))
+        topRow.addView(search, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(topButton("🔔") {
+            startActivity(Intent(this, NotificationsActivity::class.java))
+        })
+        topRow.addView(topButton("⚙") {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
+        val tp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        tp.setMargins(dp(8), dp(12), dp(8), dp(8))
+        root.addView(topRow, tp)
+
+        if (clockOn || batOn) {
+            val info = LinearLayout(this)
+            info.orientation = LinearLayout.HORIZONTAL
+            info.gravity = Gravity.CENTER_VERTICAL
+            info.setPadding(dp(16), dp(8), dp(16), dp(8))
+            if (clockOn) {
+                val col = LinearLayout(this)
+                col.orientation = LinearLayout.VERTICAL
+                val tc = TextClock(this)
+                tc.format24Hour = "HH:mm"
+                tc.format12Hour = "HH:mm"
+                tc.textSize = 34f
+                tc.setTextColor(Color.WHITE)
+                val dc = TextClock(this)
+                dc.format24Hour = "EEEE d MMMM"
+                dc.format12Hour = "EEEE d MMMM"
+                dc.textSize = 13f
+                dc.setTextColor(Color.parseColor("#DDDDDD"))
+                col.addView(tc)
+                col.addView(dc)
+                info.addView(col, LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            } else {
+                info.addView(View(this), LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            if (batOn) {
+                val bt = TextView(this)
+                bt.textSize = 16f
+                bt.setTextColor(Color.WHITE)
+                battText = bt
+                info.addView(bt)
+            }
+            val ip = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            ip.setMargins(dp(8), 0, dp(8), dp(4))
+            root.addView(info, ip)
+        }
+
+        val nb = LinearLayout(this)
+        nb.orientation = LinearLayout.VERTICAL
+        nb.visibility = View.GONE
+        notifBox = nb
+        val nbp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        nbp.setMargins(dp(8), dp(4), dp(8), dp(4))
+        root.addView(nb, nbp)
+
+        val grid = GridView(this)
+        grid.numColumns = cols
+        grid.selector = ColorDrawable(Color.TRANSPARENT)
+        grid.isVerticalScrollBarEnabled = false
+        root.addView(grid, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        mediaBar = LinearLayout(this)
+        mediaBar.visibility = View.GONE
+        val mbg = GradientDrawable()
+        mbg.setColor(Color.parseColor("#55FFFFFF"))
+        mbg.cornerRadius = dp(if (musicStyle == 2) 28 else 24).toFloat()
+        mediaBar.background = mbg
+        mediaTitle = TextView(this)
+        mediaTitle.setTextColor(Color.WHITE)
+        mediaTitle.ellipsize = TextUtils.TruncateAt.END
+        val prevB = mediaButton("⏮") { ctrl?.transportControls?.skipToPrevious() }
+        val playB = mediaButton("⏯") {
+            val c = ctrl
+            if (c != null) {
+                if (c.playbackState?.state == PlaybackState.STATE_PLAYING)
+                    c.transportControls.pause()
+                else c.transportControls.play()
+            }
+        }
+        val nextB = mediaButton("⏭") { ctrl?.transportControls?.skipToNext() }
+        if (musicStyle == 2) {
+            mediaBar.orientation = LinearLayout.VERTICAL
+            mediaBar.gravity = Gravity.CENTER_HORIZONTAL
+            mediaBar.setPadding(dp(20), dp(16), dp(20), dp(10))
+            mediaTitle.textSize = 17f
+            mediaTitle.maxLines = 2
+            mediaTitle.gravity = Gravity.CENTER
+            mediaBar.addView(mediaTitle, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val br = LinearLayout(this)
+            br.gravity = Gravity.CENTER
+            br.addView(prevB)
+            br.addView(playB)
+            br.addView(nextB)
+            mediaBar.addView(br, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        } else {
+            mediaBar.orientation = LinearLayout.HORIZONTAL
+            mediaBar.gravity = Gravity.CENTER_VERTICAL
+            mediaBar.setPadding(dp(16), dp(6), dp(8), dp(6))
+            mediaTitle.textSize = 13f
+            mediaTitle.maxLines = 1
+            mediaBar.addView(mediaTitle, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            mediaBar.addView(prevB)
+            mediaBar.addView(playB)
+            mediaBar.addView(nextB)
+        }
+        if (musicStyle != 0) {
+            val mp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            mp.setMargins(dp(8), dp(8), dp(8), 0)
+            root.addView(mediaBar, mp)
+        }
+            override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.statusBarColor = Color.TRANSPARENT
@@ -408,7 +595,7 @@ class MainActivity : Activity() {
         }
 
         setContentView(outer)
-
+        
         val adapter = object : BaseAdapter() {
             override fun getCount() = apps.size
             override fun getItem(p: Int) = apps[p]
@@ -480,4 +667,84 @@ class MainActivity : Activity() {
                 val n = NotifService.counts[item.pkg] ?: 0
                 if (n > 0) {
                     h.badge.text = n.toString()
-                    h.badge.visibility =
+                    h.badge.visibility = View.VISIBLE
+                } else {
+                    h.badge.visibility = View.GONE
+                }
+                return view
+            }
+        }
+        grid.adapter = adapter
+        adapterRef = adapter
+
+        grid.setOnItemClickListener { _, _, p, _ ->
+            val i = packageManager.getLaunchIntentForPackage(apps[p].pkg)
+            if (i != null) startActivity(i)
+        }
+
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s.toString().trim().lowercase()
+                apps = if (q.isEmpty()) allApps
+                else allApps.filter { it.label.lowercase().contains(q) }
+                adapter.notifyDataSetChanged()
+            }
+        })
+
+        NotifService.onChange = {
+            runOnUiThread {
+                adapter.notifyDataSetChanged()
+                updateNotifs()
+            }
+        }
+
+        if (!notifEnabled() && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
+        Thread {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val list = packageManager.queryIntentActivities(intent, 0)
+                .filter { it.activityInfo.packageName != packageName }
+                .map {
+                    AppItem(
+                        it.loadLabel(packageManager).toString(),
+                        it.loadIcon(packageManager),
+                        it.activityInfo.packageName
+                    )
+                }
+                .sortedBy { it.label.lowercase() }
+            runOnUiThread {
+                allApps = list
+                apps = list
+                adapter.notifyDataSetChanged()
+            }
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (sig.isNotEmpty() && sig != prefSig()) {
+            recreate()
+            return
+        }
+        if (::search.isInitialized) search.setText("")
+        adapterRef?.notifyDataSetChanged()
+        updateNotifs()
+        updateBattery()
+        handler.post(tick)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(tick)
+    }
+
+    override fun onBackPressed() {}
+        }
+        
+
+        
