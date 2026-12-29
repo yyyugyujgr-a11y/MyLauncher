@@ -1,13 +1,15 @@
-// VERSION 10
+// VERSION 11
 package com.example.mylauncher
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -17,25 +19,31 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextClock
 import android.widget.TextView
 
 class MainActivity : Activity() {
     class AppItem(val label: String, val icon: Drawable, val pkg: String)
-    class Holder(val icon: ImageView, val label: TextView)
+    class Holder(val icon: ImageView, val label: TextView, val badge: TextView)
 
     private var allApps: List<AppItem> = emptyList()
     private var apps: List<AppItem> = emptyList()
     private lateinit var search: EditText
+    private var adapterRef: BaseAdapter? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun barSize(name: String): Int {
         val id = resources.getIdentifier(name, "dimen", "android")
         return if (id > 0) resources.getDimensionPixelSize(id) else 0
+    }
+
+    private fun notifEnabled(): Boolean {
+        val s = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+        return s != null && s.contains(packageName)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,29 +65,7 @@ class MainActivity : Activity() {
             barSize("navigation_bar_height") + dp(12)
         )
 
-        val clock = TextClock(this)
-        clock.format12Hour = "hh:mm"
-        clock.format24Hour = "HH:mm"
-        clock.textSize = 52f
-        clock.setTextColor(Color.WHITE)
-        clock.gravity = Gravity.CENTER
-        clock.setShadowLayer(6f, 0f, 0f, Color.BLACK)
-        root.addView(clock, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        val date = TextClock(this)
-        date.format12Hour = "EEEE d MMMM"
-        date.format24Hour = "EEEE d MMMM"
-        date.textSize = 16f
-        date.setTextColor(Color.WHITE)
-        date.gravity = Gravity.CENTER
-        date.setShadowLayer(6f, 0f, 0f, Color.BLACK)
-        root.addView(date, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
         search = EditText(this)
-        clock.visibility = View.GONE
-date.visibility = View.GONE
         search.hint = "بحث عن تطبيق"
         search.setHintTextColor(Color.LTGRAY)
         search.setTextColor(Color.WHITE)
@@ -115,8 +101,29 @@ date.visibility = View.GONE
                     box.orientation = LinearLayout.VERTICAL
                     box.gravity = Gravity.CENTER_HORIZONTAL
                     box.setPadding(0, dp(10), 0, dp(10))
+
+                    val frame = FrameLayout(this@MainActivity)
                     val icon = ImageView(this@MainActivity)
-                    box.addView(icon, LinearLayout.LayoutParams(dp(48), dp(48)))
+                    frame.addView(icon, FrameLayout.LayoutParams(dp(48), dp(48)))
+                    val badge = TextView(this@MainActivity)
+                    badge.setTextColor(Color.WHITE)
+                    badge.textSize = 10f
+                    badge.gravity = Gravity.CENTER
+                    val bb = GradientDrawable()
+                    bb.setColor(Color.RED)
+                    bb.cornerRadius = dp(10).toFloat()
+                    badge.background = bb
+                    badge.minWidth = dp(18)
+                    badge.minHeight = dp(18)
+                    badge.setPadding(dp(4), 0, dp(4), 0)
+                    badge.visibility = View.GONE
+                    val bl = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT)
+                    bl.gravity = Gravity.TOP or Gravity.END
+                    frame.addView(badge, bl)
+                    box.addView(frame, LinearLayout.LayoutParams(dp(48), dp(48)))
+
                     val label = TextView(this@MainActivity)
                     label.setTextColor(Color.WHITE)
                     label.textSize = 11f
@@ -126,7 +133,7 @@ date.visibility = View.GONE
                     label.setPadding(dp(2), dp(4), dp(2), 0)
                     label.setShadowLayer(4f, 0f, 0f, Color.BLACK)
                     box.addView(label)
-                    h = Holder(icon, label)
+                    h = Holder(icon, label, badge)
                     box.tag = h
                     view = box
                 } else {
@@ -136,10 +143,18 @@ date.visibility = View.GONE
                 val item = apps[p]
                 h.icon.setImageDrawable(item.icon)
                 h.label.text = item.label
+                val n = NotifService.counts[item.pkg] ?: 0
+                if (n > 0) {
+                    h.badge.text = n.toString()
+                    h.badge.visibility = View.VISIBLE
+                } else {
+                    h.badge.visibility = View.GONE
+                }
                 return view
             }
         }
         grid.adapter = adapter
+        adapterRef = adapter
 
         grid.setOnItemClickListener { _, _, p, _ ->
             val i = packageManager.getLaunchIntentForPackage(apps[p].pkg)
@@ -156,6 +171,16 @@ date.visibility = View.GONE
                 adapter.notifyDataSetChanged()
             }
         })
+
+        NotifService.onChange = {
+            runOnUiThread { adapter.notifyDataSetChanged() }
+        }
+
+        val prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
+        if (!notifEnabled() && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
 
         Thread {
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -180,6 +205,7 @@ date.visibility = View.GONE
     override fun onResume() {
         super.onResume()
         if (::search.isInitialized) search.setText("")
+        adapterRef?.notifyDataSetChanged()
     }
 
     override fun onBackPressed() {}
