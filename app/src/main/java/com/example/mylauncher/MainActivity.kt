@@ -294,4 +294,40 @@ class MainActivity : Activity() {
 
         if (!notifEnabled() && !prefs.getBoolean("asked", false)) {
             prefs.edit().putBoolean("asked", true).apply()
-            startActivity(Intent(Settings.ACTIO
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
+        Thread {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val list = packageManager.queryIntentActivities(intent, 0)
+                .filter { it.activityInfo.packageName != packageName }
+                .map {
+                    AppItem(
+                        it.loadLabel(packageManager).toString(),
+                        it.loadIcon(packageManager),
+                        it.activityInfo.packageName
+                    )
+                }
+                .sortedBy { it.label.lowercase() }
+            runOnUiThread {
+                allApps = list
+                apps = list
+                adapter.notifyDataSetChanged()
+            }
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::search.isInitialized) search.setText("")
+        adapterRef?.notifyDataSetChanged()
+        handler.post(tick)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(tick)
+    }
+
+    override fun onBackPressed() {}
+}
