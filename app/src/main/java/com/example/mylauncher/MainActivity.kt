@@ -190,4 +190,174 @@ class MainActivity : Activity() {
         val mbg = GradientDrawable()
         mbg.setColor(Color.parseColor("#55FFFFFF"))
         mbg.cornerRadius = dp(24).toFloat()
-        mediaBar.background =
+        mediaBar.background = mbg
+        mediaBar.setPadding(dp(16), dp(6), dp(8), dp(6))
+        mediaBar.visibility = View.GONE
+        mediaTitle = TextView(this)
+        mediaTitle.setTextColor(Color.WHITE)
+        mediaTitle.textSize = 13f
+        mediaTitle.maxLines = 1
+        mediaTitle.ellipsize = TextUtils.TruncateAt.END
+        mediaBar.addView(mediaTitle, LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        mediaBar.addView(mediaButton("⏮") { ctrl?.transportControls?.skipToPrevious() })
+        mediaBar.addView(mediaButton("⏯") {
+            val c = ctrl
+            if (c != null) {
+                if (c.playbackState?.state == PlaybackState.STATE_PLAYING)
+                    c.transportControls.pause()
+                else c.transportControls.play()
+            }
+        })
+        mediaBar.addView(mediaButton("⏭") { ctrl?.transportControls?.skipToNext() })
+        val mp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        mp.setMargins(dp(8), dp(8), dp(8), 0)
+        root.addView(mediaBar, mp)
+
+        setContentView(root)
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = apps.size
+            override fun getItem(p: Int) = apps[p]
+            override fun getItemId(p: Int) = p.toLong()
+            override fun getView(p: Int, v: View?, parent: ViewGroup): View {
+                val view: View
+                val h: Holder
+                if (v == null) {
+                    val box = LinearLayout(this@MainActivity)
+                    box.orientation = LinearLayout.VERTICAL
+                    box.gravity = Gravity.CENTER_HORIZONTAL
+                    box.setPadding(0, dp(10), 0, dp(10))
+
+                    val frame = FrameLayout(this@MainActivity)
+                    val icon = ImageView(this@MainActivity)
+                    if (shape != 0) {
+                        icon.scaleType = ImageView.ScaleType.CENTER_CROP
+                        icon.outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                if (shape == 1) {
+                                    outline.setOval(0, 0, view.width, view.height)
+                                } else {
+                                    outline.setRoundRect(0, 0, view.width, view.height,
+                                        view.width * 0.28f)
+                                }
+                            }
+                        }
+                        icon.clipToOutline = true
+                    }
+                    frame.addView(icon, FrameLayout.LayoutParams(dp(iconDp), dp(iconDp)))
+                    val badge = TextView(this@MainActivity)
+                    badge.setTextColor(Color.WHITE)
+                    badge.textSize = 10f
+                    badge.gravity = Gravity.CENTER
+                    val bb = GradientDrawable()
+                    bb.setColor(Color.RED)
+                    bb.cornerRadius = dp(10).toFloat()
+                    badge.background = bb
+                    badge.minWidth = dp(18)
+                    badge.minHeight = dp(18)
+                    badge.setPadding(dp(4), 0, dp(4), 0)
+                    badge.visibility = View.GONE
+                    val bl = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT)
+                    bl.gravity = Gravity.TOP or Gravity.END
+                    frame.addView(badge, bl)
+                    box.addView(frame, LinearLayout.LayoutParams(dp(iconDp), dp(iconDp)))
+
+                    val label = TextView(this@MainActivity)
+                    label.setTextColor(Color.WHITE)
+                    label.textSize = 11f
+                    label.gravity = Gravity.CENTER
+                    label.maxLines = 1
+                    label.ellipsize = TextUtils.TruncateAt.END
+                    label.setPadding(dp(2), dp(4), dp(2), 0)
+                    label.setShadowLayer(4f, 0f, 0f, Color.BLACK)
+                    box.addView(label)
+                    h = Holder(icon, label, badge)
+                    box.tag = h
+                    view = box
+                } else {
+                    view = v
+                    h = v.tag as Holder
+                }
+                val item = apps[p]
+                h.icon.setImageDrawable(item.icon)
+                h.label.text = item.label
+                val n = NotifService.counts[item.pkg] ?: 0
+                if (n > 0) {
+                    h.badge.text = n.toString()
+                    h.badge.visibility = View.VISIBLE
+                } else {
+                    h.badge.visibility = View.GONE
+                }
+                return view
+            }
+        }
+        grid.adapter = adapter
+        adapterRef = adapter
+
+        grid.setOnItemClickListener { _, _, p, _ ->
+            val i = packageManager.getLaunchIntentForPackage(apps[p].pkg)
+            if (i != null) startActivity(i)
+        }
+
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s.toString().trim().lowercase()
+                apps = if (q.isEmpty()) allApps
+                else allApps.filter { it.label.lowercase().contains(q) }
+                adapter.notifyDataSetChanged()
+            }
+        })
+
+        NotifService.onChange = {
+            runOnUiThread { adapter.notifyDataSetChanged() }
+        }
+
+        if (!notifEnabled() && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
+        Thread {
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val list = packageManager.queryIntentActivities(intent, 0)
+                .filter { it.activityInfo.packageName != packageName }
+                .map {
+                    AppItem(
+                        it.loadLabel(packageManager).toString(),
+                        it.loadIcon(packageManager),
+                        it.activityInfo.packageName
+                    )
+                }
+                .sortedBy { it.label.lowercase() }
+            runOnUiThread {
+                allApps = list
+                apps = list
+                adapter.notifyDataSetChanged()
+            }
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (sig.isNotEmpty() && sig != prefSig()) {
+            recreate()
+            return
+        }
+        if (::search.isInitialized) search.setText("")
+        adapterRef?.notifyDataSetChanged()
+        handler.post(tick)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(tick)
+    }
+
+    override fun onBackPressed() {}
+}
