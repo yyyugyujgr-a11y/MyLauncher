@@ -217,6 +217,7 @@ class MainActivity : Activity() {
         b.setOnClickListener { action() }
         return b
     }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
@@ -407,7 +408,7 @@ class MainActivity : Activity() {
         }
 
         setContentView(outer)
-        
+
         val adapter = object : BaseAdapter() {
             override fun getCount() = apps.size
             override fun getItem(p: Int) = apps[p]
