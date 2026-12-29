@@ -1,3 +1,4 @@
+// VERSION 10
 package com.example.mylauncher
 
 import android.app.Activity
@@ -5,23 +6,30 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.BaseAdapter
+import android.widget.EditText
 import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextClock
 import android.widget.TextView
 
 class MainActivity : Activity() {
     class AppItem(val label: String, val icon: Drawable, val pkg: String)
     class Holder(val icon: ImageView, val label: TextView)
 
+    private var allApps: List<AppItem> = emptyList()
     private var apps: List<AppItem> = emptyList()
+    private lateinit var search: EditText
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -39,19 +47,59 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
-        val grid = GridView(this)
-        grid.numColumns = 5
-        grid.setBackgroundColor(Color.parseColor("#66000000"))
-        grid.selector = ColorDrawable(Color.TRANSPARENT)
-        grid.isVerticalScrollBarEnabled = false
-        grid.clipToPadding = false
-        grid.setPadding(
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.parseColor("#66000000"))
+        root.setPadding(
             dp(8),
             barSize("status_bar_height") + dp(12),
             dp(8),
             barSize("navigation_bar_height") + dp(12)
         )
-        setContentView(grid)
+
+        val clock = TextClock(this)
+        clock.format12Hour = "hh:mm"
+        clock.format24Hour = "HH:mm"
+        clock.textSize = 52f
+        clock.setTextColor(Color.WHITE)
+        clock.gravity = Gravity.CENTER
+        clock.setShadowLayer(6f, 0f, 0f, Color.BLACK)
+        root.addView(clock, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val date = TextClock(this)
+        date.format12Hour = "EEEE d MMMM"
+        date.format24Hour = "EEEE d MMMM"
+        date.textSize = 16f
+        date.setTextColor(Color.WHITE)
+        date.gravity = Gravity.CENTER
+        date.setShadowLayer(6f, 0f, 0f, Color.BLACK)
+        root.addView(date, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        search = EditText(this)
+        search.hint = "بحث عن تطبيق"
+        search.setHintTextColor(Color.LTGRAY)
+        search.setTextColor(Color.WHITE)
+        search.textSize = 14f
+        search.setSingleLine(true)
+        val bg = GradientDrawable()
+        bg.setColor(Color.parseColor("#33FFFFFF"))
+        bg.cornerRadius = dp(24).toFloat()
+        search.background = bg
+        search.setPadding(dp(16), dp(8), dp(16), dp(8))
+        val sp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        sp.setMargins(dp(8), dp(12), dp(8), dp(8))
+        root.addView(search, sp)
+
+        val grid = GridView(this)
+        grid.numColumns = 5
+        grid.selector = ColorDrawable(Color.TRANSPARENT)
+        grid.isVerticalScrollBarEnabled = false
+        root.addView(grid, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
 
         val adapter = object : BaseAdapter() {
             override fun getCount() = apps.size
@@ -96,6 +144,17 @@ class MainActivity : Activity() {
             if (i != null) startActivity(i)
         }
 
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s.toString().trim().lowercase()
+                apps = if (q.isEmpty()) allApps
+                else allApps.filter { it.label.lowercase().contains(q) }
+                adapter.notifyDataSetChanged()
+            }
+        })
+
         Thread {
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val list = packageManager.queryIntentActivities(intent, 0)
@@ -109,10 +168,16 @@ class MainActivity : Activity() {
                 }
                 .sortedBy { it.label.lowercase() }
             runOnUiThread {
+                allApps = list
                 apps = list
                 adapter.notifyDataSetChanged()
             }
         }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::search.isInitialized) search.setText("")
     }
 
     override fun onBackPressed() {}
