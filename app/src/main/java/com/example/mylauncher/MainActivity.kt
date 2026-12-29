@@ -1,7 +1,8 @@
-// VERSION 11
+// VERSION 12
 package com.example.mylauncher
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -55,6 +56,10 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
+        val prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
+        val cols = prefs.getInt("cols", 5)
+        val iconDp = prefs.getInt("iconDp", 48)
+
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setBackgroundColor(Color.parseColor("#66000000"))
@@ -81,8 +86,32 @@ class MainActivity : Activity() {
         sp.setMargins(dp(8), dp(12), dp(8), dp(8))
         root.addView(search, sp)
 
+        search.setOnLongClickListener {
+            val items = arrayOf(
+                "أيقونات صغيرة", "أيقونات متوسطة", "أيقونات كبيرة",
+                "4 أعمدة", "5 أعمدة", "6 أعمدة"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("الإعدادات")
+                .setItems(items) { _, w ->
+                    val e = prefs.edit()
+                    when (w) {
+                        0 -> e.putInt("iconDp", 36)
+                        1 -> e.putInt("iconDp", 48)
+                        2 -> e.putInt("iconDp", 60)
+                        3 -> e.putInt("cols", 4)
+                        4 -> e.putInt("cols", 5)
+                        5 -> e.putInt("cols", 6)
+                    }
+                    e.apply()
+                    recreate()
+                }
+                .show()
+            true
+        }
+
         val grid = GridView(this)
-        grid.numColumns = 5
+        grid.numColumns = cols
         grid.selector = ColorDrawable(Color.TRANSPARENT)
         grid.isVerticalScrollBarEnabled = false
         root.addView(grid, LinearLayout.LayoutParams(
@@ -104,7 +133,7 @@ class MainActivity : Activity() {
 
                     val frame = FrameLayout(this@MainActivity)
                     val icon = ImageView(this@MainActivity)
-                    frame.addView(icon, FrameLayout.LayoutParams(dp(48), dp(48)))
+                    frame.addView(icon, FrameLayout.LayoutParams(dp(iconDp), dp(iconDp)))
                     val badge = TextView(this@MainActivity)
                     badge.setTextColor(Color.WHITE)
                     badge.textSize = 10f
@@ -122,7 +151,7 @@ class MainActivity : Activity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT)
                     bl.gravity = Gravity.TOP or Gravity.END
                     frame.addView(badge, bl)
-                    box.addView(frame, LinearLayout.LayoutParams(dp(48), dp(48)))
+                    box.addView(frame, LinearLayout.LayoutParams(dp(iconDp), dp(iconDp)))
 
                     val label = TextView(this@MainActivity)
                     label.setTextColor(Color.WHITE)
@@ -176,7 +205,6 @@ class MainActivity : Activity() {
             runOnUiThread { adapter.notifyDataSetChanged() }
         }
 
-        val prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
         if (!notifEnabled() && !prefs.getBoolean("asked", false)) {
             prefs.edit().putBoolean("asked", true).apply()
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
