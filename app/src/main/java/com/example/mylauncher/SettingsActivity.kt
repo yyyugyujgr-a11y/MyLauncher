@@ -3,8 +3,11 @@ package com.example.mylauncher
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -12,17 +15,19 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
+import java.io.FileOutputStream
 
 class SettingsActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun title(parent: LinearLayout, text: String) {
+    private fun title(parent: LinearLayout, text: String, big: Boolean = false) {
         val t = TextView(this)
         t.text = text
-        t.setTextColor(Color.WHITE)
-        t.textSize = 16f
-        t.setPadding(dp(4), dp(20), dp(4), dp(8))
+        t.setTextColor(if (big) Color.parseColor("#3D7BFF") else Color.WHITE)
+        t.textSize = if (big) 18f else 15f
+        t.setPadding(dp(4), dp(if (big) 28 else 16), dp(4), dp(8))
         parent.addView(t)
     }
 
@@ -87,12 +92,41 @@ class SettingsActivity : Activity() {
         head.textSize = 22f
         col.addView(head)
 
+        title(col, "الشاشة الرئيسية", true)
+        section(col, "عرض الإشعارات", arrayOf("مخفية", "سطر مضغوط", "بطاقات"),
+            intArrayOf(0, 1, 2), "notifStyle", 1)
+        section(col, "عدد الإشعارات المعروضة", arrayOf("1", "3", "5"),
+            intArrayOf(1, 3, 5), "notifCount", 3)
+        section(col, "عرض الموسيقى", arrayOf("مخفية", "شريط", "بطاقة كبيرة"),
+            intArrayOf(0, 1, 2), "musicStyle", 1)
+        section(col, "الساعة والتاريخ", arrayOf("إيقاف", "تشغيل"),
+            intArrayOf(0, 1), "clockOn", 0)
+        section(col, "بطارية الهاتف", arrayOf("إيقاف", "تشغيل"),
+            intArrayOf(0, 1), "batOn", 0)
+
+        title(col, "التطبيقات", true)
         section(col, "حجم الأيقونات", arrayOf("صغير", "متوسط", "كبير"),
             intArrayOf(36, 48, 60), "iconDp", 48)
         section(col, "عدد الأعمدة", arrayOf("4", "5", "6"),
             intArrayOf(4, 5, 6), "cols", 5)
         section(col, "شكل الأيقونات", arrayOf("أصلي", "دائري", "مربع مدوّر"),
             intArrayOf(0, 1, 2), "shape", 0)
+
+        title(col, "الخلفية", true)
+        section(col, "نوع الخلفية", arrayOf("النظام", "صورة", "لون"),
+            intArrayOf(0, 1, 2), "bgMode", 0)
+        button(col, "اختيار صورة من المعرض") {
+            val i = Intent(Intent.ACTION_GET_CONTENT)
+            i.type = "image/*"
+            startActivityForResult(i, 77)
+        }
+        section(col, "لون الخلفية", arrayOf("أسود", "كحلي", "بنفسجي", "أخضر"),
+            intArrayOf(
+                Color.parseColor("#000000"),
+                Color.parseColor("#0B1B3A"),
+                Color.parseColor("#2A1245"),
+                Color.parseColor("#0C2E22")
+            ), "bgColor", Color.parseColor("#000000"))
         section(col, "تعتيم الخلفية",
             arrayOf("بدون", "خفيف", "متوسط", "قوي"),
             intArrayOf(
@@ -102,8 +136,8 @@ class SettingsActivity : Activity() {
                 Color.parseColor("#99000000")
             ), "dim", Color.parseColor("#66000000"))
 
-        title(col, "أدوات")
-        button(col, "تغيير الخلفية") {
+        title(col, "أدوات", true)
+        button(col, "تغيير خلفية النظام") {
             startActivity(Intent.createChooser(
                 Intent(Intent.ACTION_SET_WALLPAPER), "الخلفية"))
         }
@@ -112,5 +146,36 @@ class SettingsActivity : Activity() {
         }
 
         setContentView(scroll)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 77 || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+        Thread {
+            try {
+                val o = BitmapFactory.Options()
+                o.inJustDecodeBounds = true
+                contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, o) }
+                var s = 1
+                while (o.outWidth / s > 1600 || o.outHeight / s > 1600) s *= 2
+                val o2 = BitmapFactory.Options()
+                o2.inSampleSize = s
+                val bmp: Bitmap? = contentResolver.openInputStream(uri).use {
+                    BitmapFactory.decodeStream(it, null, o2)
+                }
+                if (bmp != null) {
+                    FileOutputStream(File(filesDir, "bg.jpg")).use {
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 90, it)
+                    }
+                    getSharedPreferences("p", Context.MODE_PRIVATE).edit()
+                        .putInt("bgMode", 1)
+                        .putLong("bgStamp", System.currentTimeMillis())
+                        .apply()
+                }
+            } catch (e: Exception) {
+            }
+            runOnUiThread { recreate() }
+        }.start()
     }
 }
