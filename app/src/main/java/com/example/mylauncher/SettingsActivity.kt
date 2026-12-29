@@ -92,28 +92,23 @@ class SettingsActivity : Activity() {
         head.textSize = 22f
         col.addView(head)
 
-        title(col, "الشاشة الرئيسية", true)
-        section(col, "عرض الإشعارات", arrayOf("مخفية", "سطر مضغوط", "بطاقات"),
-            intArrayOf(0, 1, 2), "notifStyle", 1)
+        title(col, "الخلفية الحية", true)
+        section(col, "عرض الإشعارات في الخلفية",
+            arrayOf("مخفية", "سطر", "بطاقات", "نص شفاف"),
+            intArrayOf(0, 1, 2, 3), "notifStyle", 1)
         section(col, "عدد الإشعارات المعروضة", arrayOf("1", "3", "5"),
             intArrayOf(1, 3, 5), "notifCount", 3)
         section(col, "عرض الموسيقى", arrayOf("مخفية", "شريط", "بطاقة كبيرة"),
             intArrayOf(0, 1, 2), "musicStyle", 1)
+        section(col, "غلاف الأغنية كخلفية", arrayOf("إيقاف", "تشغيل"),
+            intArrayOf(0, 1), "musicBg", 0)
         section(col, "الساعة والتاريخ", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "clockOn", 0)
         section(col, "بطارية الهاتف", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "batOn", 0)
 
-        title(col, "التطبيقات", true)
-        section(col, "حجم الأيقونات", arrayOf("صغير", "متوسط", "كبير"),
-            intArrayOf(36, 48, 60), "iconDp", 48)
-        section(col, "عدد الأعمدة", arrayOf("4", "5", "6"),
-            intArrayOf(4, 5, 6), "cols", 5)
-        section(col, "شكل الأيقونات", arrayOf("أصلي", "دائري", "مربع مدوّر"),
-            intArrayOf(0, 1, 2), "shape", 0)
-
-        title(col, "الخلفية", true)
-        section(col, "نوع الخلفية", arrayOf("النظام", "صورة", "لون"),
+        title(col, "نوع الخلفية", true)
+        section(col, "الخلفية", arrayOf("النظام", "صورة", "لون"),
             intArrayOf(0, 1, 2), "bgMode", 0)
         button(col, "اختيار صورة من المعرض") {
             val i = Intent(Intent.ACTION_GET_CONTENT)
@@ -135,6 +130,14 @@ class SettingsActivity : Activity() {
                 Color.parseColor("#66000000"),
                 Color.parseColor("#99000000")
             ), "dim", Color.parseColor("#66000000"))
+
+        title(col, "التطبيقات", true)
+        section(col, "حجم الأيقونات", arrayOf("صغير", "متوسط", "كبير"),
+            intArrayOf(36, 48, 60), "iconDp", 48)
+        section(col, "عدد الأعمدة", arrayOf("4", "5", "6"),
+            intArrayOf(4, 5, 6), "cols", 5)
+        section(col, "شكل الأيقونات", arrayOf("أصلي", "دائري", "مربع مدوّر"),
+            intArrayOf(0, 1, 2), "shape", 0)
 
         title(col, "أدوات", true)
         button(col, "تغيير خلفية النظام") {
