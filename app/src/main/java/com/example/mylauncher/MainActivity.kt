@@ -1,13 +1,15 @@
-// VERSION 19
+// VERSION 21
 package com.example.mylauncher
 
 import android.app.Activity
 import android.app.AppOpsManager
+import android.app.WallpaperManager
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
@@ -61,6 +63,8 @@ class MainActivity : Activity() {
     private var artView: ImageView? = null
     private var artKey = ""
     private var recentBox: LinearLayout? = null
+    private var overlay: FrameLayout? = null
+    private var panelList: LinearLayout? = null
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -93,12 +97,81 @@ class MainActivity : Activity() {
             p.getInt("musicBg", 0) + "," + p.getInt("recentOn", 1)
     }
 
+    private val slideHandler = Handler(Looper.getMainLooper())
+    private var slideRunnable: Runnable? = null
+
+    private fun zoomView(v: View) {
+        val an = android.animation.ValueAnimator.ofFloat(1f, 1.1f)
+        an.duration = 9500
+        an.addUpdateListener {
+            val f = it.animatedValue as Float
+            v.scaleX = f
+            v.scaleY = f
+        }
+        an.start()
+    }
+
+    private fun startSlideshow(outer: FrameLayout) {
+        val files = File(filesDir, "bgs").listFiles()
+            ?.filter { it.name.endsWith(".jpg") }?.sortedBy { it.name } ?: return
+        if (files.isEmpty()) return
+        val a = ImageView(this)
+        val b = ImageView(this)
+        for (v in listOf(a, b)) {
+            v.scaleType = ImageView.ScaleType.CENTER_CROP
+            outer.addView(v, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        b.alpha = 0f
+        a.setImageBitmap(BitmapFactory.decodeFile(files[0].path))
+        zoomView(a)
+        var idx = 0
+        var front = a
+        var back = b
+        val r = object : Runnable {
+            override fun run() {
+                if (files.size > 1) {
+                    idx = (idx + 1) % files.size
+                    val bmp = BitmapFactory.decodeFile(files[idx].path)
+                    if (bmp != null) {
+                        back.setImageBitmap(bmp)
+                        back.scaleX = 1f
+                        back.scaleY = 1f
+                        back.animate().alpha(1f).setDuration(1500).start()
+                        front.animate().alpha(0f).setDuration(1500).start()
+                        zoomView(back)
+                        val t = front
+                        front = back
+                        back = t
+                    }
+                }
+                slideHandler.postDelayed(this, 8000)
+            }
+        }
+        slideRunnable = r
+        slideHandler.postDelayed(r, 8000)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        slideRunnable?.let { slideHandler.removeCallbacks(it) }
+    }
+
+    private fun setLockWall(bmp: Bitmap) {
+        Thread {
+            try {
+                WallpaperManager.getInstance(this).setBitmap(
+                    bmp, null, true, WallpaperManager.FLAG_LOCK)
+            } catch (e: Exception) {
+            }
+        }.start()
+    }
+
     private fun setArt(c: MediaController?) {
-        val v = artView ?: return
         if (c == null) {
             if (artKey.isNotEmpty()) {
                 artKey = ""
-                v.visibility = View.GONE
+                artView?.visibility = View.GONE
             }
             return
         }
@@ -110,10 +183,125 @@ class MainActivity : Activity() {
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
         if (bmp == null) {
-            v.visibility = View.GONE
+            artView?.visibility = View.GONE
         } else {
-            v.setImageBitmap(bmp)
-            v.visibility = View.VISIBLE
+            artView?.setImageBitmap(bmp)
+            artView?.visibility = View.VISIBLE
+            if (getSharedPreferences("p", Context.MODE_PRIVATE).getInt("lockArt", 0) == 1) {
+                setLockWall(bmp)
+            }
+        }
+    }
+
+    private fun closePanel() {
+        overlay?.visibility = View.GONE
+    }
+
+    private fun togglePanel() {
+        val o = overlay ?: return
+        if (o.visibility == View.VISIBLE) {
+            closePanel()
+        } else {
+            fillPanel()
+            o.visibility = View.VISIBLE
+        }
+    }
+
+    private fun fillPanel() {
+        val box = panelList ?: return
+        box.removeAllViews()
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(dp(8), dp(4), dp(8), dp(8))
+        val ht = TextView(this)
+        ht.text = "الإشعارات"
+        ht.setTextColor(Color.WHITE)
+        ht.textSize = 17f
+        ht.setTypeface(null, Typeface.BOLD)
+        head.addView(ht, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val clr = TextView(this)
+        clr.text = "مسح الكل"
+        clr.setTextColor(Color.parseColor("#6FA2FF"))
+        clr.textSize = 13f
+        clr.setPadding(dp(8), dp(4), dp(8), dp(4))
+        clr.setOnClickListener {
+            try {
+                NotifService.instance?.cancelAllNotifications()
+            } catch (e: Exception) {
+            }
+        }
+        head.addView(clr)
+        box.addView(head)
+        val list = NotifService.items
+        if (!notifEnabled() || list.isEmpty()) {
+            val e = TextView(this)
+            e.text = if (!notifEnabled()) "فعّل صلاحية الإشعارات من ⚙" else "لا توجد إشعارات"
+            e.setTextColor(Color.LTGRAY)
+            e.textSize = 14f
+            e.gravity = Gravity.CENTER
+            e.setPadding(dp(8), dp(24), dp(8), dp(24))
+            box.addView(e)
+            return
+        }
+        for (n in list.take(20)) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(12), dp(10), dp(8), dp(10))
+            row.background = cardBg(16)
+            val ic = ImageView(this)
+            try {
+                ic.setImageDrawable(packageManager.getApplicationIcon(n.pkg))
+            } catch (e: Exception) {
+            }
+            row.addView(ic, LinearLayout.LayoutParams(dp(36), dp(36)))
+            val col = LinearLayout(this)
+            col.orientation = LinearLayout.VERTICAL
+            col.setPadding(dp(10), 0, dp(10), 0)
+            val t1 = TextView(this)
+            t1.text = n.title
+            t1.setTextColor(Color.WHITE)
+            t1.textSize = 14f
+            t1.setTypeface(null, Typeface.BOLD)
+            t1.maxLines = 1
+            t1.ellipsize = TextUtils.TruncateAt.END
+            col.addView(t1)
+            if (n.text.isNotEmpty()) {
+                val t2 = TextView(this)
+                t2.text = n.text
+                t2.setTextColor(Color.parseColor("#DDDDDD"))
+                t2.textSize = 12f
+                t2.maxLines = 2
+                t2.ellipsize = TextUtils.TruncateAt.END
+                col.addView(t2)
+            }
+            row.addView(col, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val x = TextView(this)
+            x.text = "✕"
+            x.setTextColor(Color.LTGRAY)
+            x.textSize = 16f
+            x.setPadding(dp(10), dp(6), dp(10), dp(6))
+            x.setOnClickListener {
+                try {
+                    NotifService.instance?.cancelNotification(n.key)
+                } catch (e: Exception) {
+                }
+            }
+            row.addView(x)
+            row.setOnClickListener {
+                try {
+                    n.intent?.send()
+                } catch (e: Exception) {
+                }
+                closePanel()
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.setMargins(0, 0, 0, dp(6))
+            box.addView(row, lp)
         }
     }
 
@@ -274,7 +462,7 @@ class MainActivity : Activity() {
             tv.setPadding(dp(16), dp(10), dp(16), dp(10))
             tv.background = cardBg(20)
             tv.setOnClickListener {
-                startActivity(Intent(this, NotificationsActivity::class.java))
+                togglePanel()
             }
             box.addView(tv, lp)
         } else if (style == 3) {
@@ -387,6 +575,9 @@ class MainActivity : Activity() {
             }
         } else if (bgMode == 2) {
             outer.setBackgroundColor(bgColor)
+        } else if (bgMode == 3) {
+            outer.setBackgroundColor(Color.BLACK)
+            startSlideshow(outer)
         }
 
         if (prefs.getInt("musicBg", 0) == 1) {
@@ -429,7 +620,7 @@ class MainActivity : Activity() {
         topRow.addView(search, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         topRow.addView(topButton("🔔") {
-            startActivity(Intent(this, NotificationsActivity::class.java))
+            togglePanel()
         })
         topRow.addView(topButton("⚙") {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -565,6 +756,29 @@ class MainActivity : Activity() {
             root.addView(mediaBar, mp)
         }
 
+        val ov = FrameLayout(this)
+        ov.setBackgroundColor(Color.parseColor("#88000000"))
+        ov.visibility = View.GONE
+        ov.setOnClickListener { closePanel() }
+        val pbg = GradientDrawable()
+        pbg.setColor(Color.parseColor("#F2181B22"))
+        pbg.cornerRadius = dp(22).toFloat()
+        val pscroll = android.widget.ScrollView(this)
+        pscroll.background = pbg
+        pscroll.setPadding(dp(10), dp(10), dp(10), dp(10))
+        pscroll.setOnClickListener { }
+        val pl = LinearLayout(this)
+        pl.orientation = LinearLayout.VERTICAL
+        pscroll.addView(pl)
+        panelList = pl
+        val plp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        plp.setMargins(dp(12), barSize("status_bar_height") + dp(64), dp(12), dp(90))
+        ov.addView(pscroll, plp)
+        outer.addView(ov, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay = ov
+
         setContentView(outer)
 
         val adapter = object : BaseAdapter() {
@@ -671,6 +885,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 adapter.notifyDataSetChanged()
                 updateNotifs()
+                if (overlay?.visibility == View.VISIBLE) fillPanel()
             }
         }
 
@@ -715,8 +930,11 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        closePanel()
         handler.removeCallbacks(tick)
     }
 
-    override fun onBackPressed() {}
+    override fun onBackPressed() {
+        closePanel()
+    }
 }
