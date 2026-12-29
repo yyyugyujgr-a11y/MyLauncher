@@ -1,12 +1,12 @@
-// VERSION 13
+// VERSION 15
 package com.example.mylauncher
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -24,6 +24,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.EditText
@@ -41,6 +42,7 @@ class MainActivity : Activity() {
     private var apps: List<AppItem> = emptyList()
     private lateinit var search: EditText
     private var adapterRef: BaseAdapter? = null
+    private var sig = ""
 
     private lateinit var mediaBar: LinearLayout
     private lateinit var mediaTitle: TextView
@@ -63,6 +65,12 @@ class MainActivity : Activity() {
     private fun notifEnabled(): Boolean {
         val s = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
         return s != null && s.contains(packageName)
+    }
+
+    private fun prefSig(): String {
+        val p = getSharedPreferences("p", Context.MODE_PRIVATE)
+        return "" + p.getInt("cols", 5) + "," + p.getInt("iconDp", 48) + "," +
+            p.getInt("shape", 0) + "," + p.getInt("dim", Color.parseColor("#66000000"))
     }
 
     private fun updateMedia() {
@@ -114,16 +122,23 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
         val cols = prefs.getInt("cols", 5)
         val iconDp = prefs.getInt("iconDp", 48)
+        val shape = prefs.getInt("shape", 0)
+        val dim = prefs.getInt("dim", Color.parseColor("#66000000"))
+        sig = prefSig()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(Color.parseColor("#66000000"))
+        root.setBackgroundColor(dim)
         root.setPadding(
             dp(8),
             barSize("status_bar_height") + dp(12),
             dp(8),
             barSize("navigation_bar_height") + dp(12)
         )
+
+        val topRow = LinearLayout(this)
+        topRow.orientation = LinearLayout.HORIZONTAL
+        topRow.gravity = Gravity.CENTER_VERTICAL
 
         search = EditText(this)
         search.hint = "بحث عن تطبيق"
@@ -136,34 +151,24 @@ class MainActivity : Activity() {
         bg.cornerRadius = dp(24).toFloat()
         search.background = bg
         search.setPadding(dp(16), dp(8), dp(16), dp(8))
-        val sp = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        sp.setMargins(dp(8), dp(12), dp(8), dp(8))
-        root.addView(search, sp)
+        topRow.addView(search, LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        search.setOnLongClickListener {
-            val items = arrayOf(
-                "أيقونات صغيرة", "أيقونات متوسطة", "أيقونات كبيرة",
-                "4 أعمدة", "5 أعمدة", "6 أعمدة"
-            )
-            AlertDialog.Builder(this)
-                .setTitle("الإعدادات")
-                .setItems(items) { _, w ->
-                    val e = prefs.edit()
-                    when (w) {
-                        0 -> e.putInt("iconDp", 36)
-                        1 -> e.putInt("iconDp", 48)
-                        2 -> e.putInt("iconDp", 60)
-                        3 -> e.putInt("cols", 4)
-                        4 -> e.putInt("cols", 5)
-                        5 -> e.putInt("cols", 6)
-                    }
-                    e.apply()
-                    recreate()
-                }
-                .show()
-            true
+        val gear = TextView(this)
+        gear.text = "⚙"
+        gear.textSize = 24f
+        gear.setTextColor(Color.WHITE)
+        gear.gravity = Gravity.CENTER
+        gear.setPadding(dp(14), dp(4), dp(6), dp(4))
+        gear.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
         }
+        topRow.addView(gear)
+
+        val tp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        tp.setMargins(dp(8), dp(12), dp(8), dp(8))
+        root.addView(topRow, tp)
 
         val grid = GridView(this)
         grid.numColumns = cols
@@ -220,6 +225,20 @@ class MainActivity : Activity() {
 
                     val frame = FrameLayout(this@MainActivity)
                     val icon = ImageView(this@MainActivity)
+                    if (shape != 0) {
+                        icon.scaleType = ImageView.ScaleType.CENTER_CROP
+                        icon.outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                if (shape == 1) {
+                                    outline.setOval(0, 0, view.width, view.height)
+                                } else {
+                                    outline.setRoundRect(0, 0, view.width, view.height,
+                                        view.width * 0.28f)
+                                }
+                            }
+                        }
+                        icon.clipToOutline = true
+                    }
                     frame.addView(icon, FrameLayout.LayoutParams(dp(iconDp), dp(iconDp)))
                     val badge = TextView(this@MainActivity)
                     badge.setTextColor(Color.WHITE)
@@ -319,6 +338,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (sig.isNotEmpty() && sig != prefSig()) {
+            recreate()
+            return
+        }
         if (::search.isInitialized) search.setText("")
         adapterRef?.notifyDataSetChanged()
         handler.post(tick)
