@@ -1,6 +1,8 @@
 package com.example.mylauncher
 
 import android.accessibilityservice.AccessibilityService
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -42,6 +44,12 @@ class BarService : AccessibilityService() {
     private var panelShown = false
     private var barAdded = false
     private var lastAlpha = -1
+    private var expanded = false
+    private var f = 0f
+    private var anim: ValueAnimator? = null
+    private var winLp: WindowManager.LayoutParams? = null
+    private var capBg: GradientDrawable? = null
+    private val collapseRun = Runnable { if (!panelShown) setExpanded(false) }
     private var lastKey = "-"
     private var lastProg = -1f
     private var pendingHome: Runnable? = null
@@ -61,12 +69,6 @@ class BarService : AccessibilityService() {
     private fun pr() = getSharedPreferences("p", Context.MODE_PRIVATE)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private fun barH(): Int {
-        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        val h = if (id > 0) resources.getDimensionPixelSize(id) else 0
-        return Math.max(h, dp(52))
-    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -112,14 +114,7 @@ class BarService : AccessibilityService() {
         val a = pr().getInt("glassA", 70)
         if (a != lastAlpha) {
             lastAlpha = a
-            val sb = GradientDrawable()
-            sb.setColor(Color.argb(Math.min(255, 150 + a), 8, 10, 16))
-            strip?.background = sb
-            val g = GradientDrawable()
-            g.setColor(Color.argb(Math.min(255, 28 + a / 2), 255, 255, 255))
-            g.cornerRadius = dp(22).toFloat()
-            g.setStroke(dp(1), Color.parseColor("#33FFFFFF"))
-            capsule?.background = g
+            applyF()
         }
         updateMedia()
     }
@@ -129,21 +124,23 @@ class BarService : AccessibilityService() {
         if (strip == null) buildBar()
         val v = strip ?: return
         val l = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            barH(),
+            dp(120),
+            dp(48),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         )
-        l.gravity = Gravity.BOTTOM
-        l.y = 0
+        l.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        l.y = dp(pr().getInt("barLift", 4))
+        winLp = l
+        f = 0f
+        expanded = false
         lastAlpha = -1
         try {
             w.addView(v, l)
             barAdded = true
+            applyF()
         } catch (e: Exception) {
             barAdded = false
         }
@@ -156,16 +153,55 @@ class BarService : AccessibilityService() {
         } catch (e: Exception) {
         }
         barAdded = false
+        handler.removeCallbacks(collapseRun)
         pr().edit().putLong("barBeat", 0L).apply()
     }
 
-    private fun grow(on: Boolean) {
+    private fun setExpanded(on: Boolean) {
+        handler.removeCallbacks(collapseRun)
+        if (on == expanded) return
+        expanded = on
+        anim?.cancel()
+        val an = ValueAnimator.ofFloat(f, if (on) 1f else 0f)
+        an.duration = 170
+        an.addUpdateListener { v ->
+            f = v.animatedValue as Float
+            applyF()
+        }
+        an.start()
+        anim = an
+    }
+
+    private fun scheduleCollapse() {
+        handler.removeCallbacks(collapseRun)
+        handler.postDelayed(collapseRun, 2500)
+    }
+
+    private fun applyF() {
+        val l = winLp ?: return
+        val s = strip ?: return
         val c = capsule ?: return
-        c.animate()
-            .scaleX(if (on) 1.03f else 1f)
-            .scaleY(if (on) 1.12f else 1f)
-            .setDuration(110)
-            .start()
+        val a = pr().getInt("glassA", 70)
+        l.width = dp(120) + ((dp(300) - dp(120)) * f).toInt()
+        if (barAdded) {
+            try {
+                wm?.updateViewLayout(s, l)
+            } catch (e: Exception) {
+            }
+        }
+        val cl = c.layoutParams
+        cl.height = dp(7) + ((dp(40) - dp(7)) * f).toInt()
+        c.layoutParams = cl
+        val c0 = Color.argb(215, 235, 238, 245)
+        val c1 = Color.argb(Math.min(255, 150 + a), 22, 25, 34)
+        val col = ArgbEvaluator().evaluate(f, c0, c1) as Int
+        val g = capBg ?: GradientDrawable()
+        g.setColor(col)
+        g.cornerRadius = dp(22).toFloat()
+        g.setStroke(dp(1), Color.argb((60 * f).toInt(), 255, 255, 255))
+        capBg = g
+        c.background = g
+        for (i in 0 until c.childCount) c.getChildAt(i).alpha = f
     }
 
     private fun onTap() {
@@ -217,9 +253,8 @@ class BarService : AccessibilityService() {
         capsule = cap
 
         val clp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
-        clp.gravity = Gravity.CENTER_VERTICAL
-        clp.setMargins(dp(16), 0, dp(16), 0)
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(7))
+        clp.gravity = Gravity.CENTER
         box.addView(cap, clp)
 
         var sx = 0f
@@ -228,9 +263,9 @@ class BarService : AccessibilityService() {
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 sx = ev.rawX
                 sy = ev.rawY
-                grow(true)
+                setExpanded(true)
             } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
-                grow(false)
+                scheduleCollapse()
                 val dx = ev.rawX - sx
                 val dy = ev.rawY - sy
                 if (dy < -dp(30) && Math.abs(dy) > Math.abs(dx)) {
@@ -242,7 +277,7 @@ class BarService : AccessibilityService() {
                     onTap()
                 }
             } else if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                grow(false)
+                scheduleCollapse()
             }
             true
         }
@@ -526,7 +561,7 @@ class BarService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         )
         l.gravity = Gravity.BOTTOM
-        l.y = barH() + dp(6)
+        l.y = dp(pr().getInt("barLift", 4)) + dp(48) + dp(6)
         try {
             w.addView(p, l)
             panel = p
@@ -544,6 +579,7 @@ class BarService : AccessibilityService() {
         if (!panelShown) return
         panelShown = false
         panel = null
+        scheduleCollapse()
         p.animate().alpha(0f).translationY(dp(40).toFloat()).setDuration(130)
             .withEndAction {
                 try {
