@@ -153,11 +153,11 @@ class SettingsActivity : Activity() {
                 val next = if (cur == 2) 0 else 2
                 Settings.Secure.putInt(contentResolver, "navigation_mode", next)
             } catch (e: Exception) {
-            }
-                    
-        }
-        button(col, "مشاركة الواي فاي") {
-            startActivity(Intent(this@SettingsActivity, WifiShareActivity::class.java))
+            }   
+                    }
+                    button(col, "مشاركة الواي فاي") {
+        startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            
         }
         setContentView(scroll)
     }
