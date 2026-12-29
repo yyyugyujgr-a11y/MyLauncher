@@ -39,6 +39,11 @@
             android:exported="false"
             android:label="الإشعارات"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+                <activity
+            android:name=".GamesActivity"
+            android:exported="false"
+            android:label="الألعاب"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <service
             android:name=".NotifService"
             android:exported="true"
