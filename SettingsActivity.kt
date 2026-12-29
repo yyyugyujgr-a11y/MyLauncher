@@ -11,9 +11,14 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.graphics.Outline
 import android.view.Gravity
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -69,6 +74,53 @@ class SettingsActivity : Activity() {
         parent.addView(row)
     }
 
+    private fun slider(
+        parent: LinearLayout, heading: String, key: String, max: Int, def: Int
+    ) {
+        title(parent, heading)
+        val prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
+        val sb = SeekBar(this)
+        sb.max = max
+        sb.progress = prefs.getInt(key, def)
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {}
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                prefs.edit().putInt(key, sb.progress).apply()
+            }
+        })
+        parent.addView(sb)
+    }
+
+    private fun preview(parent: LinearLayout) {
+        val f = File(filesDir, "lock_preview.jpg")
+        if (f.exists()) {
+            val bmp = BitmapFactory.decodeFile(f.path)
+            if (bmp != null) {
+                val iv = ImageView(this)
+                iv.scaleType = ImageView.ScaleType.CENTER_CROP
+                iv.setImageBitmap(bmp)
+                iv.outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, dp(16).toFloat())
+                    }
+                }
+                iv.clipToOutline = true
+                val lp = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(170))
+                lp.setMargins(dp(3), dp(6), dp(3), dp(6))
+                parent.addView(iv, lp)
+                return
+            }
+        }
+        val e = TextView(this)
+        e.text = "لا توجد معاينة بعد"
+        e.setTextColor(Color.LTGRAY)
+        e.textSize = 13f
+        e.setPadding(dp(4), dp(4), dp(4), dp(4))
+        parent.addView(e)
+    }
+
     private fun button(parent: LinearLayout, text: String, action: () -> Unit) {
         val b = chip(text, false)
         b.textSize = 14f
@@ -100,18 +152,22 @@ class SettingsActivity : Activity() {
             intArrayOf(0, 1, 2, 3), "notifStyle", 1)
         section(col, "عدد الإشعارات المعروضة", arrayOf("1", "3", "5"),
             intArrayOf(1, 3, 5), "notifCount", 3)
-        section(col, "عرض الموسيقى", arrayOf("مخفية", "شريط", "بطاقة كبيرة"),
-            intArrayOf(0, 1, 2), "musicStyle", 1)
+        section(col, "عرض الموسيقى", arrayOf("مخفية", "مفعّلة"),
+            intArrayOf(0, 1), "musicStyle", 1)
         section(col, "غلاف الأغنية كخلفية", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "musicBg", 0)
         title(col, "شاشة القفل", true)
-        button(col, "اختيار صورة لشاشة القفل") {
+        preview(col)
+        button(col, "اختيار صورة (صورتك الشخصية أو أي صورة)") {
             val i = Intent(Intent.ACTION_GET_CONTENT)
             i.type = "image/*"
             startActivityForResult(i, 78)
         }
         section(col, "غلاف الأغنية على شاشة القفل", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "lockArt", 0)
+
+        title(col, "الزجاج", true)
+        slider(col, "الشفافية (يسار = أشفّ، يمين = أوضح)", "glassA", 200, 70)
 
         title(col, "الشاشة الرئيسية", true)
         section(col, "التطبيقات الأخيرة", arrayOf("إيقاف", "تشغيل"),
@@ -160,6 +216,10 @@ class SettingsActivity : Activity() {
             intArrayOf(0, 1, 2), "shape", 0)
 
         title(col, "أدوات", true)
+        button(col, "إظهار التطبيقات المخفية") {
+            getSharedPreferences("p", Context.MODE_PRIVATE).edit().remove("hidden").apply()
+            Toast.makeText(this, "تم", Toast.LENGTH_SHORT).show()
+        }
         button(col, "تغيير خلفية النظام") {
             startActivity(Intent.createChooser(
                 Intent(Intent.ACTION_SET_WALLPAPER), "الخلفية"))
@@ -242,6 +302,9 @@ class SettingsActivity : Activity() {
                 }
                 if (bmp != null && requestCode == 78) {
                     try {
+                        FileOutputStream(File(filesDir, "lock_preview.jpg")).use {
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 85, it)
+                        }
                         WallpaperManager.getInstance(this).setBitmap(
                             bmp, null, true, WallpaperManager.FLAG_LOCK)
                         runOnUiThread {
