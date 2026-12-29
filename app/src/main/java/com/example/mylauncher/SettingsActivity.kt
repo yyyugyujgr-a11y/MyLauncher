@@ -156,7 +156,9 @@ class SettingsActivity : Activity() {
             }
                     
         }
-
+        button(col, "مشاركة الواي فاي") {
+            startActivity(Intent(this@SettingsActivity, WifiShareActivity::class.java))
+        }
         setContentView(scroll)
     }
 
