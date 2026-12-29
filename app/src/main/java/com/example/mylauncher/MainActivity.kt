@@ -481,3 +481,4 @@ class MainActivity : Activity() {
                 if (n > 0) {
                     h.badge.text = n.toString()
                     h.badge.visibility =
+                }
