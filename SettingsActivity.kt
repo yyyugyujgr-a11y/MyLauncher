@@ -1,6 +1,7 @@
 package com.example.mylauncher
 
 import android.app.Activity
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,6 +16,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
 
@@ -102,6 +104,16 @@ class SettingsActivity : Activity() {
             intArrayOf(0, 1, 2), "musicStyle", 1)
         section(col, "غلاف الأغنية كخلفية", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "musicBg", 0)
+        title(col, "شاشة القفل", true)
+        button(col, "اختيار صورة لشاشة القفل") {
+            val i = Intent(Intent.ACTION_GET_CONTENT)
+            i.type = "image/*"
+            startActivityForResult(i, 78)
+        }
+        section(col, "غلاف الأغنية على شاشة القفل", arrayOf("إيقاف", "تشغيل"),
+            intArrayOf(0, 1), "lockArt", 0)
+
+        title(col, "الشاشة الرئيسية", true)
         section(col, "التطبيقات الأخيرة", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "recentOn", 1)
         section(col, "الساعة والتاريخ", arrayOf("إيقاف", "تشغيل"),
@@ -110,12 +122,18 @@ class SettingsActivity : Activity() {
             intArrayOf(0, 1), "batOn", 0)
 
         title(col, "نوع الخلفية", true)
-        section(col, "الخلفية", arrayOf("النظام", "صورة", "لون"),
-            intArrayOf(0, 1, 2), "bgMode", 0)
+        section(col, "الخلفية", arrayOf("النظام", "صورة", "لون", "عرض صور"),
+            intArrayOf(0, 1, 2, 3), "bgMode", 0)
         button(col, "اختيار صورة من المعرض") {
             val i = Intent(Intent.ACTION_GET_CONTENT)
             i.type = "image/*"
             startActivityForResult(i, 77)
+        }
+        button(col, "اختيار عدة صور (عرض حي)") {
+            val i = Intent(Intent.ACTION_GET_CONTENT)
+            i.type = "image/*"
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            startActivityForResult(i, 79)
         }
         section(col, "لون الخلفية", arrayOf("أسود", "كحلي", "بنفسجي", "أخضر"),
             intArrayOf(
@@ -156,9 +174,59 @@ class SettingsActivity : Activity() {
         setContentView(scroll)
     }
 
+    private fun saveSlides(data: Intent?) {
+        val uris = ArrayList<Uri>()
+        val cd = data?.clipData
+        if (cd != null) {
+            for (k in 0 until cd.itemCount) uris.add(cd.getItemAt(k).uri)
+        } else {
+            data?.data?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) return
+        Thread {
+            try {
+                val dir = File(filesDir, "bgs")
+                dir.mkdirs()
+                dir.listFiles()?.forEach { it.delete() }
+                var n = 0
+                for (u in uris.take(10)) {
+                    try {
+                        val o = BitmapFactory.Options()
+                        o.inJustDecodeBounds = true
+                        contentResolver.openInputStream(u).use { BitmapFactory.decodeStream(it, null, o) }
+                        var s = 1
+                        while (o.outWidth / s > 1600 || o.outHeight / s > 1600) s *= 2
+                        val o2 = BitmapFactory.Options()
+                        o2.inSampleSize = s
+                        val bmp: Bitmap? = contentResolver.openInputStream(u).use {
+                            BitmapFactory.decodeStream(it, null, o2)
+                        }
+                        if (bmp != null) {
+                            FileOutputStream(File(dir, "s" + n + ".jpg")).use {
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 88, it)
+                            }
+                            n++
+                        }
+                    } catch (e: Exception) {
+                    }
+                }
+                getSharedPreferences("p", Context.MODE_PRIVATE).edit()
+                    .putInt("bgMode", 3)
+                    .putLong("bgStamp", System.currentTimeMillis())
+                    .apply()
+            } catch (e: Exception) {
+            }
+            runOnUiThread { recreate() }
+        }.start()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 77 || resultCode != RESULT_OK) return
+        if (resultCode == RESULT_OK && requestCode == 79) {
+            saveSlides(data)
+            return
+        }
+        if (resultCode != RESULT_OK || (requestCode != 77 && requestCode != 78)) return
         val uri: Uri = data?.data ?: return
         Thread {
             try {
@@ -172,7 +240,19 @@ class SettingsActivity : Activity() {
                 val bmp: Bitmap? = contentResolver.openInputStream(uri).use {
                     BitmapFactory.decodeStream(it, null, o2)
                 }
-                if (bmp != null) {
+                if (bmp != null && requestCode == 78) {
+                    try {
+                        WallpaperManager.getInstance(this).setBitmap(
+                            bmp, null, true, WallpaperManager.FLAG_LOCK)
+                        runOnUiThread {
+                            Toast.makeText(this, "تم تغيير خلفية القفل", Toast.LENGTH_SHORT).show()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            Toast.makeText(this, "تعذّر التغيير (الصلاحية)", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } else if (bmp != null) {
                     FileOutputStream(File(filesDir, "bg.jpg")).use {
                         bmp.compress(Bitmap.CompressFormat.JPEG, 90, it)
                     }
