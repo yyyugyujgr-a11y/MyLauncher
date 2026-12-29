@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -19,7 +20,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -29,20 +29,24 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 
 class BarService : AccessibilityService() {
     private var wm: WindowManager? = null
-    private var barView: FrameLayout? = null
-    private var pill: View? = null
+    private var strip: FrameLayout? = null
+    private var capsule: LinearLayout? = null
     private var ring: MainActivity.Ring? = null
     private var titleView: TextView? = null
-    private var lastKey = "-"
-    private var lastProg = -1f
     private var panel: View? = null
     private var panelShown = false
     private var barAdded = false
     private var lastAlpha = -1
+    private var lastKey = "-"
+    private var lastProg = -1f
+    private var pendingHome: Runnable? = null
+    private var lastTapAt = 0L
+    private val hint = "اسحب للأعلى ⌃"
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -61,7 +65,7 @@ class BarService : AccessibilityService() {
     private fun barH(): Int {
         val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
         val h = if (id > 0) resources.getDimensionPixelSize(id) else 0
-        return Math.max(h, dp(48))
+        return Math.max(h, dp(52))
     }
 
     override fun onServiceConnected() {
@@ -104,68 +108,29 @@ class BarService : AccessibilityService() {
         if (on && !barAdded) addBar()
         else if (!on && barAdded) removeBar()
         if (!barAdded) return
+        pr().edit().putLong("barBeat", System.currentTimeMillis()).apply()
         val a = pr().getInt("glassA", 70)
         if (a != lastAlpha) {
             lastAlpha = a
+            val sb = GradientDrawable()
+            sb.setColor(Color.argb(Math.min(255, 150 + a), 8, 10, 16))
+            strip?.background = sb
             val g = GradientDrawable()
-            g.setColor(Color.argb(Math.min(255, 150 + a), 14, 16, 24))
-            barView?.background = g
+            g.setColor(Color.argb(Math.min(255, 28 + a / 2), 255, 255, 255))
+            g.cornerRadius = dp(22).toFloat()
+            g.setStroke(dp(1), Color.parseColor("#33FFFFFF"))
+            capsule?.background = g
         }
         updateMedia()
     }
 
-    private fun updateMedia() {
-        val c = currentCtrl()
-        val r = ring ?: return
-        val t = titleView ?: return
-        if (c == null) {
-            if (lastKey != "") {
-                lastKey = ""
-                r.visibility = View.GONE
-                t.text = "اسحب للأعلى أو اضغط مرتين"
-            }
-            return
-        }
-        r.visibility = View.VISIBLE
-        val md = c.metadata
-        val title = listOfNotNull(
-            md?.getString(MediaMetadata.METADATA_KEY_TITLE),
-            md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-        ).joinToString(" - ")
-        val key = title + "|" + c.packageName
-        if (key != lastKey) {
-            lastKey = key
-            r.bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-            t.text = if (title.isEmpty()) "اسحب للأعلى أو اضغط مرتين" else title
-            r.invalidate()
-        }
-        val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-        val ps = c.playbackState
-        var prog = 0f
-        if (ps != null && dur > 0) {
-            var pos = ps.position
-            if (ps.state == PlaybackState.STATE_PLAYING) {
-                pos += ((SystemClock.elapsedRealtime() - ps.lastPositionUpdateTime) *
-                    ps.playbackSpeed).toLong()
-            }
-            prog = (pos.toFloat() / dur).coerceIn(0f, 1f)
-        }
-        if (Math.abs(prog - lastProg) > 0.002f) {
-            lastProg = prog
-            r.progress = prog
-            r.invalidate()
-        }
-    }
-
     private fun addBar() {
         val w = wm ?: return
-        if (barView == null) buildBar()
-        val v = barView ?: return
+        if (strip == null) buildBar()
+        val v = strip ?: return
         val l = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            barH(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -186,84 +151,80 @@ class BarService : AccessibilityService() {
 
     private fun removeBar() {
         try {
-            val v = barView
+            val v = strip
             if (v != null && barAdded) wm?.removeView(v)
         } catch (e: Exception) {
         }
         barAdded = false
+        pr().edit().putLong("barBeat", 0L).apply()
     }
 
     private fun grow(on: Boolean) {
-        val p = pill ?: return
-        p.animate()
-            .scaleX(if (on) 1.3f else 1f)
-            .scaleY(if (on) 1.8f else 1f)
-            .setDuration(120)
+        val c = capsule ?: return
+        c.animate()
+            .scaleX(if (on) 1.03f else 1f)
+            .scaleY(if (on) 1.12f else 1f)
+            .setDuration(110)
             .start()
+    }
+
+    private fun onTap() {
+        val now = SystemClock.elapsedRealtime()
+        val pend = pendingHome
+        if (pend != null && now - lastTapAt < 300) {
+            handler.removeCallbacks(pend)
+            pendingHome = null
+            if (panelShown) hidePanel() else showPanel()
+            return
+        }
+        val r = Runnable {
+            pendingHome = null
+            hidePanel()
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+        pendingHome = r
+        lastTapAt = now
+        handler.postDelayed(r, 260)
     }
 
     private fun buildBar() {
         val box = FrameLayout(this)
         box.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(14), 0, dp(14), 0)
 
-        val left = LinearLayout(this)
-        left.orientation = LinearLayout.HORIZONTAL
-        left.gravity = Gravity.CENTER_VERTICAL
+        val cap = LinearLayout(this)
+        cap.orientation = LinearLayout.HORIZONTAL
+        cap.gravity = Gravity.CENTER_VERTICAL
+        cap.setPadding(dp(10), 0, dp(14), 0)
+
         val r = MainActivity.Ring(this)
         r.visibility = View.GONE
-        val rl = LinearLayout.LayoutParams(dp(32), dp(32))
-        rl.setMargins(0, 0, dp(8), 0)
-        left.addView(r, rl)
+        val rl = LinearLayout.LayoutParams(dp(30), dp(30))
+        rl.setMargins(0, 0, dp(10), 0)
+        cap.addView(r, rl)
         ring = r
+
         val t = TextView(this)
         t.setTextColor(Color.WHITE)
-        t.textSize = 11f
+        t.textSize = 12f
         t.maxLines = 1
         t.ellipsize = TextUtils.TruncateAt.END
-        t.text = "اسحب للأعلى أو اضغط مرتين"
-        left.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        t.setPadding(dp(4), 0, dp(4), 0)
+        t.text = hint
+        cap.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         titleView = t
-        row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
-        val p = View(this)
-        val g = GradientDrawable()
-        g.setColor(Color.parseColor("#E6EBF2"))
-        g.cornerRadius = dp(3).toFloat()
-        p.background = g
-        val plp = LinearLayout.LayoutParams(dp(90), dp(5))
-        row.addView(p, plp)
-        pill = p
+        cap.addView(Icon(this, 4), LinearLayout.LayoutParams(dp(24), dp(24)))
+        capsule = cap
 
-        row.addView(View(this), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        box.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, barH()))
-        val line = View(this)
-        line.setBackgroundColor(Color.parseColor("#22FFFFFF"))
-        val ll = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
-        ll.gravity = Gravity.TOP
-        box.addView(line, ll)
+        val clp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+        clp.gravity = Gravity.CENTER_VERTICAL
+        clp.setMargins(dp(16), 0, dp(16), 0)
+        box.addView(cap, clp)
 
-        val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                hidePanel()
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                return true
-            }
-
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (panelShown) hidePanel() else showPanel()
-                return true
-            }
-        })
         var sx = 0f
         var sy = 0f
         box.setOnTouchListener { _, ev ->
-            gd.onTouchEvent(ev)
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 sx = ev.rawX
                 sy = ev.rawY
@@ -274,16 +235,18 @@ class BarService : AccessibilityService() {
                 val dy = ev.rawY - sy
                 if (dy < -dp(30) && Math.abs(dy) > Math.abs(dx)) {
                     showPanel()
-                } else if (dx > dp(40) && Math.abs(dx) > Math.abs(dy)) {
+                } else if (dx > dp(50) && Math.abs(dx) > Math.abs(dy)) {
                     hidePanel()
                     performGlobalAction(GLOBAL_ACTION_BACK)
+                } else if (Math.abs(dx) < dp(16) && Math.abs(dy) < dp(16)) {
+                    onTap()
                 }
             } else if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
                 grow(false)
             }
             true
         }
-        barView = box
+        strip = box
     }
 
     private class Icon(ctx: Context, var kind: Int) : View(ctx) {
@@ -293,9 +256,20 @@ class BarService : AccessibilityService() {
             val cx = width / 2f
             val cy = height / 2f
             val s = 9f * d
-            p.style = Paint.Style.FILL
-            p.color = Color.WHITE
             val path = Path()
+            p.color = Color.WHITE
+            if (kind == 4) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 2f * d
+                p.strokeCap = Paint.Cap.ROUND
+                p.strokeJoin = Paint.Join.ROUND
+                path.moveTo(cx - s * 0.7f, cy + s * 0.3f)
+                path.lineTo(cx, cy - s * 0.4f)
+                path.lineTo(cx + s * 0.7f, cy + s * 0.3f)
+                c.drawPath(path, p)
+                return
+            }
+            p.style = Paint.Style.FILL
             if (kind == 0) {
                 c.drawRect(cx - s, cy - s, cx - s + 2.5f * d, cy + s, p)
                 path.moveTo(cx + s, cy - s)
@@ -334,34 +308,99 @@ class BarService : AccessibilityService() {
         }
     }
 
-    private fun musicRow(c: MediaController): LinearLayout {
+    private fun updateMedia() {
+        val c = currentCtrl()
+        val r = ring ?: return
+        val t = titleView ?: return
+        if (c == null) {
+            if (lastKey != "") {
+                lastKey = ""
+                r.visibility = View.GONE
+                t.text = hint
+            }
+            return
+        }
+        r.visibility = View.VISIBLE
         val md = c.metadata
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(0, 0, 0, dp(12))
+        val title = listOfNotNull(
+            md?.getString(MediaMetadata.METADATA_KEY_TITLE),
+            md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        ).joinToString(" - ")
+        val key = title + "|" + c.packageName
+        if (key != lastKey) {
+            lastKey = key
+            r.bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            t.text = if (title.isEmpty()) hint else title
+            r.invalidate()
+        }
+        val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val ps = c.playbackState
+        var prog = 0f
+        if (ps != null && dur > 0) {
+            var pos = ps.position
+            if (ps.state == PlaybackState.STATE_PLAYING) {
+                pos += ((SystemClock.elapsedRealtime() - ps.lastPositionUpdateTime) *
+                    ps.playbackSpeed).toLong()
+            }
+            prog = (pos.toFloat() / dur).coerceIn(0f, 1f)
+        }
+        if (Math.abs(prog - lastProg) > 0.002f) {
+            lastProg = prog
+            r.progress = prog
+            r.invalidate()
+        }
+    }
 
+    private fun musicCard(c: MediaController): LinearLayout {
+        val md = c.metadata
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(0, 0, 0, dp(10))
+
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.HORIZONTAL
+        top.gravity = Gravity.CENTER_VERTICAL
         val r = MainActivity.Ring(this)
         r.bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        top.addView(r, LinearLayout.LayoutParams(dp(56), dp(56)))
+
+        val tc = LinearLayout(this)
+        tc.orientation = LinearLayout.VERTICAL
+        tc.setPadding(dp(12), 0, dp(8), 0)
+        val t1 = TextView(this)
+        t1.setTextColor(Color.WHITE)
+        t1.textSize = 15f
+        t1.maxLines = 1
+        t1.ellipsize = TextUtils.TruncateAt.END
+        t1.text = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: c.packageName
+        tc.addView(t1)
+        val t2 = TextView(this)
+        t2.setTextColor(Color.parseColor("#B3FFFFFF"))
+        t2.textSize = 12f
+        t2.maxLines = 1
+        t2.ellipsize = TextUtils.TruncateAt.END
+        t2.text = md?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
+        tc.addView(t2)
+        top.addView(tc, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        col.addView(top)
+
         val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
         val pos = c.playbackState?.position ?: 0L
-        r.progress = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-        row.addView(r, LinearLayout.LayoutParams(dp(46), dp(46)))
+        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        pb.max = 1000
+        pb.progress = if (dur > 0) ((pos.toFloat() / dur).coerceIn(0f, 1f) * 1000).toInt() else 0
+        pb.progressTintList = ColorStateList.valueOf(Color.WHITE)
+        val pl = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4))
+        pl.setMargins(0, dp(10), 0, dp(6))
+        col.addView(pb, pl)
 
-        val t = TextView(this)
-        t.setTextColor(Color.WHITE)
-        t.textSize = 13f
-        t.maxLines = 1
-        t.ellipsize = TextUtils.TruncateAt.END
-        t.setPadding(dp(10), 0, dp(10), 0)
-        t.text = listOfNotNull(
-            md?.getString(MediaMetadata.METADATA_KEY_TITLE),
-            md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-        ).joinToString(" - ")
-        row.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
+        val ctl = LinearLayout(this)
+        ctl.orientation = LinearLayout.HORIZONTAL
+        ctl.gravity = Gravity.CENTER
         val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
         val prev = Icon(this, 0)
         val play = Icon(this, if (playing) 3 else 2)
@@ -378,10 +417,11 @@ class BarService : AccessibilityService() {
             }
             play.invalidate()
         }
-        row.addView(prev, LinearLayout.LayoutParams(dp(44), dp(44)))
-        row.addView(play, LinearLayout.LayoutParams(dp(44), dp(44)))
-        row.addView(next, LinearLayout.LayoutParams(dp(44), dp(44)))
-        return row
+        ctl.addView(prev, LinearLayout.LayoutParams(dp(56), dp(44)))
+        ctl.addView(play, LinearLayout.LayoutParams(dp(56), dp(44)))
+        ctl.addView(next, LinearLayout.LayoutParams(dp(56), dp(44)))
+        col.addView(ctl)
+        return col
     }
 
     private fun appsRow(): LinearLayout {
@@ -442,23 +482,29 @@ class BarService : AccessibilityService() {
     private fun buildPanel(): View {
         val box = FrameLayout(this)
         box.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        box.setPadding(dp(12), 0, dp(12), 0)
+        box.setPadding(dp(16), 0, dp(16), 0)
         val card = LinearLayout(this)
         card.orientation = LinearLayout.VERTICAL
-        card.setPadding(dp(14), dp(14), dp(14), dp(12))
+        card.setPadding(dp(16), dp(16), dp(16), dp(12))
         val g = GradientDrawable()
-        g.setColor(Color.argb(Math.min(255, 110 + pr().getInt("glassA", 70)), 22, 25, 34))
-        g.cornerRadius = dp(24).toFloat()
+        g.setColor(Color.argb(Math.min(255, 120 + pr().getInt("glassA", 70)), 20, 23, 32))
+        g.cornerRadius = dp(26).toFloat()
         g.setStroke(dp(1), Color.parseColor("#33FFFFFF"))
         card.background = g
 
         val c = currentCtrl()
-        if (c != null) card.addView(musicRow(c))
+        if (c != null) card.addView(musicCard(c))
+        val lb = TextView(this)
+        lb.setTextColor(Color.parseColor("#99FFFFFF"))
+        lb.textSize = 11f
+        lb.gravity = Gravity.CENTER
+        lb.setPadding(0, 0, 0, dp(6))
+        lb.text = "التطبيقات الأخيرة"
+        card.addView(lb)
         card.addView(appsRow())
 
-        val flp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        box.addView(card, flp)
+        box.addView(card, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         box.setOnTouchListener { _, ev ->
             if (ev.action == MotionEvent.ACTION_OUTSIDE) hidePanel()
             false
@@ -480,7 +526,7 @@ class BarService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         )
         l.gravity = Gravity.BOTTOM
-        l.y = barH() + dp(8)
+        l.y = barH() + dp(6)
         try {
             w.addView(p, l)
             panel = p
