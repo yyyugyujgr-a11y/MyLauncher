@@ -1,15 +1,22 @@
-// VERSION 12
+// VERSION 13
 package com.example.mylauncher
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
@@ -35,6 +42,17 @@ class MainActivity : Activity() {
     private lateinit var search: EditText
     private var adapterRef: BaseAdapter? = null
 
+    private lateinit var mediaBar: LinearLayout
+    private lateinit var mediaTitle: TextView
+    private var ctrl: MediaController? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            updateMedia()
+            handler.postDelayed(this, 1500)
+        }
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun barSize(name: String): Int {
@@ -45,6 +63,43 @@ class MainActivity : Activity() {
     private fun notifEnabled(): Boolean {
         val s = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
         return s != null && s.contains(packageName)
+    }
+
+    private fun updateMedia() {
+        if (!::mediaBar.isInitialized) return
+        if (!notifEnabled()) {
+            mediaBar.visibility = View.GONE
+            return
+        }
+        try {
+            val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val list = msm.getActiveSessions(ComponentName(this, NotifService::class.java))
+            val c = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+                ?: list.firstOrNull()
+            ctrl = c
+            if (c == null) {
+                mediaBar.visibility = View.GONE
+            } else {
+                val t = c.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                val a = c.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                val text = listOfNotNull(t, a).joinToString(" - ")
+                mediaTitle.text = if (text.isEmpty()) c.packageName else text
+                mediaBar.visibility = View.VISIBLE
+            }
+        } catch (e: Exception) {
+            mediaBar.visibility = View.GONE
+        }
+    }
+
+    private fun mediaButton(text: String, action: () -> Unit): TextView {
+        val b = TextView(this)
+        b.text = text
+        b.textSize = 22f
+        b.setTextColor(Color.WHITE)
+        b.gravity = Gravity.CENTER
+        b.setPadding(dp(12), dp(4), dp(12), dp(4))
+        b.setOnClickListener { action() }
+        return b
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,6 +171,38 @@ class MainActivity : Activity() {
         grid.isVerticalScrollBarEnabled = false
         root.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        mediaBar = LinearLayout(this)
+        mediaBar.orientation = LinearLayout.HORIZONTAL
+        mediaBar.gravity = Gravity.CENTER_VERTICAL
+        val mbg = GradientDrawable()
+        mbg.setColor(Color.parseColor("#55FFFFFF"))
+        mbg.cornerRadius = dp(24).toFloat()
+        mediaBar.background = mbg
+        mediaBar.setPadding(dp(16), dp(6), dp(8), dp(6))
+        mediaBar.visibility = View.GONE
+        mediaTitle = TextView(this)
+        mediaTitle.setTextColor(Color.WHITE)
+        mediaTitle.textSize = 13f
+        mediaTitle.maxLines = 1
+        mediaTitle.ellipsize = TextUtils.TruncateAt.END
+        mediaBar.addView(mediaTitle, LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        mediaBar.addView(mediaButton("⏮") { ctrl?.transportControls?.skipToPrevious() })
+        mediaBar.addView(mediaButton("⏯") {
+            val c = ctrl
+            if (c != null) {
+                if (c.playbackState?.state == PlaybackState.STATE_PLAYING)
+                    c.transportControls.pause()
+                else c.transportControls.play()
+            }
+        })
+        mediaBar.addView(mediaButton("⏭") { ctrl?.transportControls?.skipToNext() })
+        val mp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        mp.setMargins(dp(8), dp(8), dp(8), 0)
+        root.addView(mediaBar, mp)
+
         setContentView(root)
 
         val adapter = object : BaseAdapter() {
@@ -207,34 +294,4 @@ class MainActivity : Activity() {
 
         if (!notifEnabled() && !prefs.getBoolean("asked", false)) {
             prefs.edit().putBoolean("asked", true).apply()
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-
-        Thread {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val list = packageManager.queryIntentActivities(intent, 0)
-                .filter { it.activityInfo.packageName != packageName }
-                .map {
-                    AppItem(
-                        it.loadLabel(packageManager).toString(),
-                        it.loadIcon(packageManager),
-                        it.activityInfo.packageName
-                    )
-                }
-                .sortedBy { it.label.lowercase() }
-            runOnUiThread {
-                allApps = list
-                apps = list
-                adapter.notifyDataSetChanged()
-            }
-        }.start()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (::search.isInitialized) search.setText("")
-        adapterRef?.notifyDataSetChanged()
-    }
-
-    override fun onBackPressed() {}
-}
+            startActivity(Intent(Settings.ACTIO
