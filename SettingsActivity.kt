@@ -102,6 +102,8 @@ class SettingsActivity : Activity() {
             intArrayOf(0, 1, 2), "musicStyle", 1)
         section(col, "غلاف الأغنية كخلفية", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "musicBg", 0)
+        section(col, "التطبيقات الأخيرة", arrayOf("إيقاف", "تشغيل"),
+            intArrayOf(0, 1), "recentOn", 1)
         section(col, "الساعة والتاريخ", arrayOf("إيقاف", "تشغيل"),
             intArrayOf(0, 1), "clockOn", 0)
         section(col, "بطارية الهاتف", arrayOf("إيقاف", "تشغيل"),
@@ -143,6 +145,9 @@ class SettingsActivity : Activity() {
         button(col, "تغيير خلفية النظام") {
             startActivity(Intent.createChooser(
                 Intent(Intent.ACTION_SET_WALLPAPER), "الخلفية"))
+        }
+        button(col, "بيانات الاستخدام (لدقة التطبيقات الأخيرة)") {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
         button(col, "صلاحية الإشعارات") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
