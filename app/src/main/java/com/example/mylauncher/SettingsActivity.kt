@@ -147,6 +147,15 @@ class SettingsActivity : Activity() {
         button(col, "صلاحية الإشعارات") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
+                    button(col, "تبديل التنقل: إيماءات / أزرار") {
+            try {
+                val cur = Settings.Secure.getInt(contentResolver, "navigation_mode", 0)
+                val next = if (cur == 2) 0 else 2
+                Settings.Secure.putInt(contentResolver, "navigation_mode", next)
+            } catch (e: Exception) {
+            }
+                    
+        }
 
         setContentView(scroll)
     }
