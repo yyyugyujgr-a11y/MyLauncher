@@ -1,4 +1,4 @@
-// VERSION 30
+// VERSION 31
 package com.example.mylauncher
 
 import android.app.Activity
@@ -16,6 +16,7 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.Paint
@@ -39,6 +40,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
@@ -258,6 +261,21 @@ class MainActivity : Activity() {
 
     private fun pr() = getSharedPreferences("p", Context.MODE_PRIVATE)
 
+    private fun applyImmersive() {
+        var f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        if (pr().getInt("hideNav", 0) == 1) {
+            f = f or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+        window.decorView.systemUiVisibility = f
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersive()
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun barSize(name: String): Int {
@@ -274,7 +292,7 @@ class MainActivity : Activity() {
         val p = pr()
         val keys = arrayOf(
             "cols", "iconDp", "shape", "dim", "bgMode", "bgColor", "notifStyle",
-            "notifCount", "musicStyle", "clockOn", "batOn", "musicBg", "recentOn", "glassA"
+            "notifCount", "musicStyle", "clockOn", "batOn", "musicBg", "recentOn", "glassA", "hideNav"
         )
         val sb = StringBuilder()
         for (k in keys) sb.append(p.all[k]).append(',')
@@ -379,6 +397,9 @@ class MainActivity : Activity() {
                 artView?.visibility = View.GONE
                 ring.bmp = null
                 bigCover.setImageDrawable(null)
+                if (pr().getInt("lockArt", 0) == 1) {
+                    Thread { LockDesigner.apply(this, null, null) }.start()
+                }
             }
             return
         }
@@ -396,7 +417,13 @@ class MainActivity : Activity() {
         } else {
             artView?.setImageBitmap(bmp)
             artView?.visibility = View.VISIBLE
-            if (pr().getInt("lockArt", 0) == 1) setLockWall(bmp)
+        }
+        if (pr().getInt("lockArt", 0) == 1) {
+            val lt = listOfNotNull(
+                md?.getString(MediaMetadata.METADATA_KEY_TITLE),
+                md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ).joinToString(" - ")
+            Thread { LockDesigner.apply(this, bmp, lt) }.start()
         }
     }
 
@@ -412,6 +439,58 @@ class MainActivity : Activity() {
             fillPanel()
             o.visibility = View.VISIBLE
         }
+    }
+
+    private fun tile(emoji: String, name: String, action: () -> Unit): LinearLayout {
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.gravity = Gravity.CENTER
+        t.setPadding(dp(4), dp(10), dp(4), dp(8))
+        t.background = cardBg(16)
+        val e = TextView(this)
+        e.text = emoji
+        e.textSize = 22f
+        e.gravity = Gravity.CENTER
+        val n = TextView(this)
+        n.text = name
+        n.textSize = 11f
+        n.setTextColor(Color.WHITE)
+        n.gravity = Gravity.CENTER
+        n.maxLines = 1
+        t.addView(e)
+        t.addView(n)
+        t.setOnClickListener { action() }
+        return t
+    }
+
+    private fun openPanelIntent(action: String) {
+        try {
+            startActivity(Intent(action))
+        } catch (e: Exception) {
+        }
+        closePanel()
+    }
+
+    private fun addTiles(box: LinearLayout) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        val tiles = listOf(
+            tile("🔦", "مصباح") { toggleTorch() },
+            tile("📶", "إنترنت") { openPanelIntent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) },
+            tile("🔵", "بلوتوث") { openPanelIntent(Settings.ACTION_BLUETOOTH_SETTINGS) },
+            tile("🔊", "الصوت") { openPanelIntent(Settings.Panel.ACTION_VOLUME) },
+            tile("☀", "الشاشة") { openPanelIntent(Settings.ACTION_DISPLAY_SETTINGS) },
+            tile("✈", "الطيران") { openPanelIntent(Settings.ACTION_AIRPLANE_MODE_SETTINGS) }
+        )
+        for (t in tiles) {
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.setMargins(dp(3), 0, dp(3), 0)
+            row.addView(t, lp)
+        }
+        val rp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        rp.setMargins(0, 0, 0, dp(10))
+        box.addView(row, rp)
     }
 
     private fun fillPanel() {
@@ -441,6 +520,7 @@ class MainActivity : Activity() {
         }
         head.addView(clr)
         box.addView(head)
+        addTiles(box)
         val list = NotifService.items
         if (!notifEnabled() || list.isEmpty()) {
             val e = TextView(this)
@@ -556,6 +636,8 @@ class MainActivity : Activity() {
 
     private fun updateMedia() {
         if (!::dock.isInitialized) return
+        dock.visibility = if (System.currentTimeMillis() - pr().getLong("barBeat", 0L) < 4000L)
+            View.GONE else View.VISIBLE
         var c: MediaController? = null
         if (pr().getInt("musicStyle", 1) != 0 && notifEnabled()) {
             try {
@@ -1048,7 +1130,7 @@ class MainActivity : Activity() {
         val box = notifBox ?: return
         box.removeAllViews()
         val p = pr()
-        val style = p.getInt("notifStyle", 1)
+        val style = p.getInt("notifStyle", 3)
         val count = p.getInt("notifCount", 3)
         val list = NotifService.items
         if (style == 0 || list.isEmpty() || !notifEnabled()) {
@@ -1150,9 +1232,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        applyImmersive()
 
         val prefs = pr()
         val dim = prefs.getInt("dim", Color.parseColor("#66000000"))
@@ -1160,7 +1240,7 @@ class MainActivity : Activity() {
         val bgColor = prefs.getInt("bgColor", Color.BLACK)
         val clockOn = prefs.getInt("clockOn", 0) == 1
         val batOn = prefs.getInt("batOn", 0) == 1
-        val nav = barSize("navigation_bar_height")
+        val nav = if (prefs.getInt("hideNav", 0) == 1) 0 else barSize("navigation_bar_height")
         sig = prefSig()
 
         val outer = FrameLayout(this)
@@ -1215,10 +1295,6 @@ class MainActivity : Activity() {
         search.setPadding(dp(16), dp(8), dp(16), dp(8))
         topRow.addView(search, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val tb = topButton("🔦") { toggleTorch() }
-        tb.alpha = 0.6f
-        torchBtn = tb
-        topRow.addView(tb)
         topRow.addView(topButton("🔔") { togglePanel() })
         topRow.addView(topButton("⚙") {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -1306,11 +1382,13 @@ class MainActivity : Activity() {
         root.addView(pager, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         var downX = 0f
+        var downY = 0f
         var startPage = 0
         pager.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX
+                    downY = ev.rawY
                     startPage = Math.round(pager.scrollX.toFloat() / Math.max(1, pager.width))
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -1320,6 +1398,13 @@ class MainActivity : Activity() {
                     else if (dx > dp(60)) target = startPage - 1
                     target = target.coerceIn(0, pageCount - 1)
                     v.post { goPage(target) }
+                    val dy = ev.rawY - downY
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && dy > dp(110) &&
+                        dy > Math.abs(dx) * 1.5f) {
+                        v.post {
+                            if (overlay?.visibility != View.VISIBLE) togglePanel()
+                        }
+                    }
                 }
             }
             false
@@ -1442,5 +1527,83 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (expanded) setExpanded(false)
         closePanel()
+    }
+}
+
+object LockDesigner {
+    fun apply(ctx: Context, cover: Bitmap?, title: String?) {
+        try {
+            val dm = ctx.resources.displayMetrics
+            val w = dm.widthPixels
+            val h = dm.heightPixels
+            val d = dm.density
+            val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val c = Canvas(result)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val f = File(ctx.filesDir, "lock_base.jpg")
+            val base = if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+            if (base != null) {
+                val sc = Math.max(w.toFloat() / base.width, h.toFloat() / base.height)
+                val m = Matrix()
+                m.setScale(sc, sc)
+                m.postTranslate((w - base.width * sc) / 2, (h - base.height * sc) / 2)
+                c.drawBitmap(base, m, p)
+            } else {
+                p.shader = LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    Color.parseColor("#0B1B3A"), Color.BLACK, Shader.TileMode.CLAMP)
+                c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+                p.shader = null
+            }
+            p.color = Color.argb(80, 0, 0, 0)
+            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+            if (cover != null || !title.isNullOrEmpty()) {
+                val cardH = 104 * d
+                val left = 20 * d
+                val top = h - cardH - 150 * d
+                val rect = RectF(left, top, w - left, top + cardH)
+                p.color = Color.argb(70, 255, 255, 255)
+                c.drawRoundRect(rect, 28 * d, 28 * d, p)
+                var textLeft = rect.left + 16 * d
+                if (cover != null) {
+                    val s = 72 * d
+                    val cr = RectF(
+                        rect.left + 16 * d, rect.top + 16 * d,
+                        rect.left + 16 * d + s, rect.top + 16 * d + s)
+                    val sh = BitmapShader(cover, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                    val m2 = Matrix()
+                    val sc2 = Math.max(s / cover.width, s / cover.height)
+                    m2.setScale(sc2, sc2)
+                    m2.postTranslate(
+                        cr.left - (cover.width * sc2 - s) / 2,
+                        cr.top - (cover.height * sc2 - s) / 2)
+                    sh.setLocalMatrix(m2)
+                    p.shader = sh
+                    c.drawRoundRect(cr, 18 * d, 18 * d, p)
+                    p.shader = null
+                    textLeft = cr.right + 14 * d
+                }
+                if (!title.isNullOrEmpty()) {
+                    val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
+                    tp.color = Color.WHITE
+                    tp.textSize = 16 * d
+                    val tw = (rect.right - 16 * d - textLeft).toInt()
+                    val lay = StaticLayout.Builder.obtain(title, 0, title.length, tp, tw)
+                        .setMaxLines(2)
+                        .setEllipsize(TextUtils.TruncateAt.END)
+                        .build()
+                    c.save()
+                    c.translate(textLeft, rect.top + (cardH - lay.height) / 2)
+                    lay.draw(c)
+                    c.restore()
+                }
+            }
+            FileOutputStream(File(ctx.filesDir, "lock_preview.jpg")).use {
+                result.compress(Bitmap.CompressFormat.JPEG, 85, it)
+            }
+            WallpaperManager.getInstance(ctx).setBitmap(
+                result, null, true, WallpaperManager.FLAG_LOCK)
+        } catch (e: Exception) {
+        }
     }
 }
