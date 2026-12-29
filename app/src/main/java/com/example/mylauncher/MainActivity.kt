@@ -1,7 +1,9 @@
-// VERSION 18
+// VERSION 19
 package com.example.mylauncher
 
 import android.app.Activity
+import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -34,6 +36,7 @@ import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridView
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextClock
@@ -57,6 +60,7 @@ class MainActivity : Activity() {
     private var battText: TextView? = null
     private var artView: ImageView? = null
     private var artKey = ""
+    private var recentBox: LinearLayout? = null
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -86,7 +90,7 @@ class MainActivity : Activity() {
             p.getLong("bgStamp", 0L) + "," + p.getInt("notifStyle", 1) + "," +
             p.getInt("notifCount", 3) + "," + p.getInt("musicStyle", 1) + "," +
             p.getInt("clockOn", 0) + "," + p.getInt("batOn", 0) + "," +
-            p.getInt("musicBg", 0)
+            p.getInt("musicBg", 0) + "," + p.getInt("recentOn", 1)
     }
 
     private fun setArt(c: MediaController?) {
@@ -152,6 +156,85 @@ class MainActivity : Activity() {
             st == BatteryManager.BATTERY_STATUS_FULL
         if (lvl >= 0 && sc > 0) {
             tv.text = (if (chg) "⚡ " else "🔋 ") + (lvl * 100 / sc) + "%"
+        }
+    }
+
+    private fun hasUsage(): Boolean {
+        return try {
+            val ao = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val mode = ao.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun pushRecent(pkg: String) {
+        val p = getSharedPreferences("p", Context.MODE_PRIVATE)
+        val cur = (p.getString("recent", "") ?: "").split(",").filter { it.isNotEmpty() }
+        val nw = ArrayList<String>()
+        nw.add(pkg)
+        for (x in cur) if (x != pkg) nw.add(x)
+        p.edit().putString("recent", nw.take(8).joinToString(",")).apply()
+    }
+
+    private fun recentPkgs(): List<String> {
+        val out = ArrayList<String>()
+        if (hasUsage()) {
+            try {
+                val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+                val now = System.currentTimeMillis()
+                val st = usm.queryUsageStats(
+                    UsageStatsManager.INTERVAL_DAILY, now - 3 * 86400000L, now)
+                if (st != null) {
+                    for (u in st.sortedByDescending { it.lastTimeUsed }) {
+                        if (u.lastTimeUsed > 0 && u.packageName != packageName &&
+                            !out.contains(u.packageName) &&
+                            packageManager.getLaunchIntentForPackage(u.packageName) != null
+                        ) out.add(u.packageName)
+                        if (out.size >= 8) break
+                    }
+                }
+            } catch (e: Exception) {
+            }
+        }
+        if (out.isEmpty()) {
+            val p = getSharedPreferences("p", Context.MODE_PRIVATE)
+            for (x in (p.getString("recent", "") ?: "").split(",")) {
+                if (x.isNotEmpty() && x != packageName &&
+                    packageManager.getLaunchIntentForPackage(x) != null) out.add(x)
+            }
+        }
+        return out
+    }
+
+    private fun updateRecents() {
+        val box = recentBox ?: return
+        box.removeAllViews()
+        val list = recentPkgs()
+        if (list.isEmpty()) {
+            (box.parent as? View)?.visibility = View.GONE
+            return
+        }
+        (box.parent as? View)?.visibility = View.VISIBLE
+        for (pkg in list) {
+            val iv = ImageView(this)
+            try {
+                iv.setImageDrawable(packageManager.getApplicationIcon(pkg))
+            } catch (e: Exception) {
+                continue
+            }
+            iv.setOnClickListener {
+                val i = packageManager.getLaunchIntentForPackage(pkg)
+                if (i != null) {
+                    pushRecent(pkg)
+                    startActivity(i)
+                }
+            }
+            val lp = LinearLayout.LayoutParams(dp(44), dp(44))
+            lp.setMargins(dp(6), 0, dp(6), 0)
+            box.addView(iv, lp)
         }
     }
 
@@ -404,6 +487,23 @@ class MainActivity : Activity() {
         nbp.setMargins(dp(8), dp(4), dp(8), dp(4))
         root.addView(nb, nbp)
 
+        if (prefs.getInt("recentOn", 1) == 1) {
+            val hs = HorizontalScrollView(this)
+            hs.isHorizontalScrollBarEnabled = false
+            hs.visibility = View.GONE
+            hs.background = cardBg(22)
+            hs.setPadding(dp(8), dp(8), dp(8), dp(8))
+            val rb = LinearLayout(this)
+            rb.orientation = LinearLayout.HORIZONTAL
+            rb.gravity = Gravity.CENTER_VERTICAL
+            hs.addView(rb)
+            recentBox = rb
+            val rp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            rp.setMargins(dp(8), dp(4), dp(8), dp(4))
+            root.addView(hs, rp)
+        }
+
         val grid = GridView(this)
         grid.numColumns = cols
         grid.selector = ColorDrawable(Color.TRANSPARENT)
@@ -550,7 +650,10 @@ class MainActivity : Activity() {
 
         grid.setOnItemClickListener { _, _, p, _ ->
             val i = packageManager.getLaunchIntentForPackage(apps[p].pkg)
-            if (i != null) startActivity(i)
+            if (i != null) {
+                pushRecent(apps[p].pkg)
+                startActivity(i)
+            }
         }
 
         search.addTextChangedListener(object : TextWatcher {
@@ -606,6 +709,7 @@ class MainActivity : Activity() {
         adapterRef?.notifyDataSetChanged()
         updateNotifs()
         updateBattery()
+        updateRecents()
         handler.post(tick)
     }
 
