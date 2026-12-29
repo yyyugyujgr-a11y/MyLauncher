@@ -17,6 +17,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.Gravity
@@ -34,6 +35,10 @@ class BarService : AccessibilityService() {
     private var wm: WindowManager? = null
     private var barView: FrameLayout? = null
     private var pill: View? = null
+    private var ring: MainActivity.Ring? = null
+    private var titleView: TextView? = null
+    private var lastKey = "-"
+    private var lastProg = -1f
     private var panel: View? = null
     private var panelShown = false
     private var barAdded = false
@@ -53,7 +58,11 @@ class BarService : AccessibilityService() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun lift() = dp(pr().getInt("barLift", 10))
+    private fun barH(): Int {
+        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        val h = if (id > 0) resources.getDimensionPixelSize(id) else 0
+        return Math.max(h, dp(48))
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -99,10 +108,54 @@ class BarService : AccessibilityService() {
         if (a != lastAlpha) {
             lastAlpha = a
             val g = GradientDrawable()
-            g.setColor(Color.argb(Math.min(255, 130 + a), 235, 238, 245))
-            g.cornerRadius = dp(4).toFloat()
-            g.setStroke(dp(1), Color.parseColor("#55000000"))
-            pill?.background = g
+            g.setColor(Color.argb(Math.min(255, 150 + a), 14, 16, 24))
+            barView?.background = g
+        }
+        updateMedia()
+    }
+
+    private fun updateMedia() {
+        val c = currentCtrl()
+        val r = ring ?: return
+        val t = titleView ?: return
+        if (c == null) {
+            if (lastKey != "") {
+                lastKey = ""
+                r.visibility = View.GONE
+                t.text = "اسحب للأعلى أو اضغط مرتين"
+            }
+            return
+        }
+        r.visibility = View.VISIBLE
+        val md = c.metadata
+        val title = listOfNotNull(
+            md?.getString(MediaMetadata.METADATA_KEY_TITLE),
+            md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        ).joinToString(" - ")
+        val key = title + "|" + c.packageName
+        if (key != lastKey) {
+            lastKey = key
+            r.bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            t.text = if (title.isEmpty()) "اسحب للأعلى أو اضغط مرتين" else title
+            r.invalidate()
+        }
+        val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val ps = c.playbackState
+        var prog = 0f
+        if (ps != null && dur > 0) {
+            var pos = ps.position
+            if (ps.state == PlaybackState.STATE_PLAYING) {
+                pos += ((SystemClock.elapsedRealtime() - ps.lastPositionUpdateTime) *
+                    ps.playbackSpeed).toLong()
+            }
+            prog = (pos.toFloat() / dur).coerceIn(0f, 1f)
+        }
+        if (Math.abs(prog - lastProg) > 0.002f) {
+            lastProg = prog
+            r.progress = prog
+            r.invalidate()
         }
     }
 
@@ -111,15 +164,17 @@ class BarService : AccessibilityService() {
         if (barView == null) buildBar()
         val v = barView ?: return
         val l = WindowManager.LayoutParams(
-            dp(150),
-            dp(30),
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
-        l.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        l.y = lift()
+        l.gravity = Gravity.BOTTOM
+        l.y = 0
         lastAlpha = -1
         try {
             w.addView(v, l)
@@ -149,11 +204,47 @@ class BarService : AccessibilityService() {
 
     private fun buildBar() {
         val box = FrameLayout(this)
+        box.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(14), 0, dp(14), 0)
+
+        val left = LinearLayout(this)
+        left.orientation = LinearLayout.HORIZONTAL
+        left.gravity = Gravity.CENTER_VERTICAL
+        val r = MainActivity.Ring(this)
+        r.visibility = View.GONE
+        val rl = LinearLayout.LayoutParams(dp(32), dp(32))
+        rl.setMargins(0, 0, dp(8), 0)
+        left.addView(r, rl)
+        ring = r
+        val t = TextView(this)
+        t.setTextColor(Color.WHITE)
+        t.textSize = 11f
+        t.maxLines = 1
+        t.ellipsize = TextUtils.TruncateAt.END
+        t.text = "اسحب للأعلى أو اضغط مرتين"
+        left.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        titleView = t
+        row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+
         val p = View(this)
-        val lp = FrameLayout.LayoutParams(dp(100), dp(6))
-        lp.gravity = Gravity.CENTER
-        box.addView(p, lp)
+        val g = GradientDrawable()
+        g.setColor(Color.parseColor("#E6EBF2"))
+        g.cornerRadius = dp(3).toFloat()
+        p.background = g
+        val plp = LinearLayout.LayoutParams(dp(90), dp(5))
+        row.addView(p, plp)
         pill = p
+
+        row.addView(View(this), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        box.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, barH()))
+        val line = View(this)
+        line.setBackgroundColor(Color.parseColor("#22FFFFFF"))
+        val ll = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        ll.gravity = Gravity.TOP
+        box.addView(line, ll)
 
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
@@ -181,7 +272,9 @@ class BarService : AccessibilityService() {
                 grow(false)
                 val dx = ev.rawX - sx
                 val dy = ev.rawY - sy
-                if (dx > dp(40) && Math.abs(dx) > Math.abs(dy)) {
+                if (dy < -dp(30) && Math.abs(dy) > Math.abs(dx)) {
+                    showPanel()
+                } else if (dx > dp(40) && Math.abs(dx) > Math.abs(dy)) {
                     hidePanel()
                     performGlobalAction(GLOBAL_ACTION_BACK)
                 }
@@ -387,7 +480,7 @@ class BarService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         )
         l.gravity = Gravity.BOTTOM
-        l.y = lift() + dp(38)
+        l.y = barH() + dp(8)
         try {
             w.addView(p, l)
             panel = p
