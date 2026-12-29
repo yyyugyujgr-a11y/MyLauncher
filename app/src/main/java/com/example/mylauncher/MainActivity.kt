@@ -78,6 +78,8 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         search = EditText(this)
+        clock.visibility = View.GONE
+date.visibility = View.GONE
         search.hint = "بحث عن تطبيق"
         search.setHintTextColor(Color.LTGRAY)
         search.setTextColor(Color.WHITE)
