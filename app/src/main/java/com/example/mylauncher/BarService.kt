@@ -75,15 +75,85 @@ class BarService : AccessibilityService() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         handler.removeCallbacks(tick)
         handler.post(tick)
+        addEdges()
     }
 
     override fun onInterrupt() {}
+
+        private var edgeL: View? = null
+    private var edgeR: View? = null
+
+    private fun makeEdge(left: Boolean): View {
+        val v = View(this)
+        var sx = 0f
+        var sy = 0f
+        var done = false
+        v.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    sx = ev.rawX
+                    sy = ev.rawY
+                    done = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!done) {
+                        val dx = if (left) ev.rawX - sx else sx - ev.rawX
+                        val dy = Math.abs(ev.rawY - sy)
+                        if (dx > dp(40) && dx > dy) {
+                            done = true
+                            hidePanel()
+                            performGlobalAction(GLOBAL_ACTION_BACK)
+                        }
+                    }
+                }
+            }
+            true
+        }
+        return v
+    }
+
+    private fun addEdges() {
+        val w = wm ?: return
+        if (edgeL != null) return
+        val h = (resources.displayMetrics.heightPixels * 0.7f).toInt()
+        for (left in listOf(true, false)) {
+            val v = makeEdge(left)
+            val l = WindowManager.LayoutParams(
+                dp(24),
+                h,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            )
+            l.gravity = (if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+            try {
+                w.addView(v, l)
+                if (left) edgeL = v else edgeR = v
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    private fun removeEdges() {
+        try {
+            edgeL?.let { wm?.removeView(it) }
+        } catch (e: Exception) {
+        }
+        try {
+            edgeR?.let { wm?.removeView(it) }
+        } catch (e: Exception) {
+        }
+        edgeL = null
+        edgeR = null
+    }
 
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(tick)
         hidePanel()
         removeBar()
+        removeEdges()
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
