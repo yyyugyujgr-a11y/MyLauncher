@@ -42,6 +42,11 @@
     android:label="مشاركة الواي فاي"
     android:theme="@android:style/Theme.Material.NoActionBar" />
         <service
+                    <activity
+            android:name=".GamesActivity"
+            android:exported="false"
+            android:label="الألعاب"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
             android:name=".NotifService"
             android:exported="true"
             android:label="MyLauncher"
