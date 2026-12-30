@@ -2,6 +2,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
@@ -43,18 +44,6 @@
             android:name=".NotificationsActivity"
             android:exported="false"
             android:label="الإشعارات"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
-
-        <activity
-            android:name=".WifiShareActivity"
-            android:exported="false"
-            android:label="مشاركة الواي فاي"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
-
-        <activity
-            android:name=".GamesActivity"
-            android:exported="false"
-            android:label="الألعاب"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <service
