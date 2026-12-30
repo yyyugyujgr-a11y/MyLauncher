@@ -63,7 +63,6 @@ class SettingsActivity : Activity() {
             val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             lp.setMargins(dp(3), 0, dp(3), 0)
             row.addView(c, lp)
-        
         parent.addView(row)
     }
 
