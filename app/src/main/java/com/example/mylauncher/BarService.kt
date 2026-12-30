@@ -3,23 +3,25 @@ package com.example.mylauncher
 import android.accessibilityservice.AccessibilityService
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
@@ -29,7 +31,6 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -54,6 +55,22 @@ class BarService : AccessibilityService() {
     private var lastProg = -1f
     private var pendingHome: Runnable? = null
     private var lastTapAt = 0L
+    private var gameMode = false
+    private var revealed = false
+    private var lastDown = 0L
+    private val gamePkgs = setOf(
+        "com.tencent.ig", "com.pubg.imobile", "com.pubg.krmobile",
+        "com.vng.pubgmobile", "com.rekoo.pubgm", "com.dts.freefireth",
+        "com.dts.freefiremax", "com.activision.callofduty.shooter",
+        "com.mobile.legends"
+    )
+    private val hideRun = Runnable {
+        if (!panelShown) {
+            revealed = false
+            setExpanded(false)
+            applyVisibility()
+        }
+    }
     private val hint = "اسحب للأعلى ⌃"
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -80,7 +97,7 @@ class BarService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-        private var edgeL: View? = null
+    private var edgeL: View? = null
     private var edgeR: View? = null
 
     private fun makeEdge(left: Boolean): View {
@@ -156,27 +173,72 @@ class BarService : AccessibilityService() {
         removeEdges()
     }
 
+    private fun isGame(pkg: String): Boolean {
+        if (pkg in gamePkgs) return true
+        val extra = (pr().getString("gamePkgs", "") ?: "").split(",")
+        if (pkg in extra) return true
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                val cat = packageManager.getApplicationInfo(pkg, 0).category
+                return cat == ApplicationInfo.CATEGORY_GAME
+            } catch (e: Exception) {
+            }
+        }
+        return false
+    }
+
+    private fun setGameMode(on: Boolean) {
+        if (on == gameMode) return
+        gameMode = on
+        revealed = false
+        handler.removeCallbacks(hideRun)
+        if (on) {
+            hidePanel()
+            setExpanded(false)
+            removeEdges()
+        } else {
+            addEdges()
+        }
+        applyVisibility()
+    }
+
+    private fun applyVisibility() {
+        val s = strip ?: return
+        val l = winLp ?: return
+        val hidden = gameMode && !revealed
+        s.alpha = if (hidden) 0f else 1f
+        l.height = if (hidden) dp(14) else dp(48)
+        if (barAdded) {
+            try {
+                wm?.updateViewLayout(s, l)
+            } catch (e: Exception) {
+            }
+        }
+    }
+
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null || e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
-        if (pkg == packageName) return
+        if (pkg == packageName) {
+            setGameMode(false)
+            return
+        }
         if (packageManager.getLaunchIntentForPackage(pkg) == null) return
-        push(pkg)
+        setGameMode(isGame(pkg))
         if (panelShown) hidePanel()
     }
 
-    private fun push(pkg: String) {
-        val p = pr()
-        val cur = (p.getString("recent", "") ?: "").split(",").filter { it.isNotEmpty() }
-        if (cur.isNotEmpty() && cur[0] == pkg) return
-        val nw = ArrayList<String>()
-        nw.add(pkg)
-        for (x in cur) if (x != pkg) nw.add(x)
-        p.edit().putString("recent", nw.take(8).joinToString(",")).apply()
-    }
-
     private fun refresh() {
-        val on = pr().getInt("barOn", 1) == 1
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val locked = km.isKeyguardLocked || !pm.isInteractive
+        if (locked) {
+            hidePanel()
+            removeEdges()
+        } else if (!gameMode) {
+            addEdges()
+        }
+        val on = pr().getInt("barOn", 1) == 1 && !locked
         if (on && !barAdded) addBar()
         else if (!on && barAdded) removeBar()
         if (!barAdded) return
@@ -211,6 +273,7 @@ class BarService : AccessibilityService() {
             w.addView(v, l)
             barAdded = true
             applyF()
+            applyVisibility()
         } catch (e: Exception) {
             barAdded = false
         }
@@ -245,6 +308,10 @@ class BarService : AccessibilityService() {
     private fun scheduleCollapse() {
         handler.removeCallbacks(collapseRun)
         handler.postDelayed(collapseRun, 2500)
+        if (gameMode && revealed) {
+            handler.removeCallbacks(hideRun)
+            handler.postDelayed(hideRun, 4000)
+        }
     }
 
     private fun applyF() {
@@ -330,6 +397,21 @@ class BarService : AccessibilityService() {
         var sx = 0f
         var sy = 0f
         box.setOnTouchListener { _, ev ->
+            if (gameMode && !revealed) {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastDown < 400) {
+                        lastDown = 0L
+                        revealed = true
+                        applyVisibility()
+                        setExpanded(true)
+                        scheduleCollapse()
+                    } else {
+                        lastDown = now
+                    }
+                }
+                return@setOnTouchListener true
+            }
             if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 sx = ev.rawX
                 sy = ev.rawY
@@ -529,61 +611,6 @@ class BarService : AccessibilityService() {
         return col
     }
 
-    private fun appsRow(): LinearLayout {
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER
-        val s = pr().getString("recent", "") ?: ""
-        var n = 0
-        for (pkg in s.split(",")) {
-            if (pkg.isEmpty() || pkg == packageName) continue
-            var icon: Drawable? = null
-            var label = ""
-            try {
-                icon = packageManager.getApplicationIcon(pkg)
-                label = packageManager.getApplicationLabel(
-                    packageManager.getApplicationInfo(pkg, 0)).toString()
-            } catch (e: Exception) {
-            }
-            if (icon == null) continue
-            val item = LinearLayout(this)
-            item.orientation = LinearLayout.VERTICAL
-            item.gravity = Gravity.CENTER_HORIZONTAL
-            val iv = ImageView(this)
-            iv.setImageDrawable(icon)
-            item.addView(iv, LinearLayout.LayoutParams(dp(48), dp(48)))
-            val tv = TextView(this)
-            tv.setTextColor(Color.WHITE)
-            tv.textSize = 10f
-            tv.maxLines = 1
-            tv.gravity = Gravity.CENTER
-            tv.ellipsize = TextUtils.TruncateAt.END
-            tv.text = label
-            item.addView(tv, LinearLayout.LayoutParams(dp(60), ViewGroup.LayoutParams.WRAP_CONTENT))
-            item.setOnClickListener {
-                val i = packageManager.getLaunchIntentForPackage(pkg)
-                hidePanel()
-                if (i != null) {
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    startActivity(i)
-                }
-            }
-            val lp = LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(dp(2), 0, dp(2), 0)
-            row.addView(item, lp)
-            n++
-            if (n >= 5) break
-        }
-        if (n == 0) {
-            val tv = TextView(this)
-            tv.setTextColor(Color.WHITE)
-            tv.textSize = 13f
-            tv.text = "لا توجد تطبيقات حديثة"
-            row.addView(tv)
-        }
-        return row
-    }
-
     private fun buildPanel(): View {
         val box = FrameLayout(this)
         box.layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -599,14 +626,6 @@ class BarService : AccessibilityService() {
 
         val c = currentCtrl()
         if (c != null) card.addView(musicCard(c))
-        val lb = TextView(this)
-        lb.setTextColor(Color.parseColor("#99FFFFFF"))
-        lb.textSize = 11f
-        lb.gravity = Gravity.CENTER
-        lb.setPadding(0, 0, 0, dp(6))
-        lb.text = "التطبيقات الأخيرة"
-        card.addView(lb)
-        card.addView(appsRow())
 
         box.addView(card, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -619,6 +638,7 @@ class BarService : AccessibilityService() {
 
     private fun showPanel() {
         if (panelShown) return
+        if (currentCtrl() == null) return
         val w = wm ?: return
         val p = buildPanel()
         val l = WindowManager.LayoutParams(
