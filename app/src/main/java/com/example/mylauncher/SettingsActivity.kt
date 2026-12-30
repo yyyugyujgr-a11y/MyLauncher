@@ -8,12 +8,16 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import java.io.File
 import java.io.FileOutputStream
@@ -67,6 +71,25 @@ class SettingsActivity : Activity() {
         parent.addView(row)
     }
 
+    private fun slider(parent: LinearLayout, heading: String, key: String, def: Int, max: Int) {
+        title(parent, heading)
+        val prefs = getSharedPreferences("p", Context.MODE_PRIVATE)
+        val sb = SeekBar(this)
+        sb.max = max
+        sb.progress = prefs.getInt(key, def)
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                prefs.edit().putInt(key, p).apply()
+            }
+
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        parent.addView(sb, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
     private fun button(parent: LinearLayout, text: String, action: () -> Unit) {
         val b = chip(text, false)
         b.textSize = 14f
@@ -75,6 +98,25 @@ class SettingsActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.setMargins(dp(3), dp(6), dp(3), dp(6))
         parent.addView(b, lp)
+    }
+
+    private fun buzz() {
+        try {
+            val lvl = getSharedPreferences("p", Context.MODE_PRIVATE).getInt("vib", 2)
+            val amp = when (lvl) {
+                1 -> 60
+                3 -> 255
+                else -> 140
+            }
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            if (Build.VERSION.SDK_INT >= 26) {
+                val a = if (v.hasAmplitudeControl()) amp else VibrationEffect.DEFAULT_AMPLITUDE
+                v.vibrate(VibrationEffect.createOneShot(50, a))
+            } else {
+                v.vibrate(50)
+            }
+        } catch (e: Exception) {
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -130,14 +172,24 @@ class SettingsActivity : Activity() {
                 Color.parseColor("#66000000"),
                 Color.parseColor("#99000000")
             ), "dim", Color.parseColor("#66000000"))
+        slider(col, "الشفافية (اللانشر والشريط)", "glassA", 70, 100)
 
         title(col, "التطبيقات", true)
         section(col, "حجم الأيقونات", arrayOf("صغير", "متوسط", "كبير"),
             intArrayOf(36, 48, 60), "iconDp", 48)
         section(col, "عدد الأعمدة", arrayOf("4", "5", "6"),
-            intArrayOf(4, 5, 6), "cols", 5)
+            intArrayOf(4, 5, 6), "cols", 4)
         section(col, "شكل الأيقونات", arrayOf("أصلي", "دائري", "مربع مدوّر"),
             intArrayOf(0, 1, 2), "shape", 0)
+        section(col, "أسماء التطبيقات", arrayOf("إخفاء", "إظهار"),
+            intArrayOf(0, 1), "labels", 1)
+        section(col, "شارات الإشعارات", arrayOf("إيقاف", "تشغيل"),
+            intArrayOf(0, 1), "badges", 1)
+
+        title(col, "الاهتزاز", true)
+        section(col, "شدة الاهتزاز", arrayOf("ضعيف", "متوسط", "قوي"),
+            intArrayOf(1, 2, 3), "vib", 2)
+        button(col, "تجربة الاهتزاز") { buzz() }
 
         title(col, "أدوات", true)
         button(col, "تغيير خلفية النظام") {
@@ -147,23 +199,10 @@ class SettingsActivity : Activity() {
         button(col, "صلاحية الإشعارات") {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
-                    button(col, "تبديل التنقل: إيماءات / أزرار") {
-            try {
-                val cur = Settings.Secure.getInt(contentResolver, "navigation_mode", 0)
-                val next = if (cur == 2) 0 else 2
-                Settings.Secure.putInt(contentResolver, "navigation_mode", next)
-            } catch (e: Exception) {
-            }   
-                    }
-                    button(col, "مشاركة الواي فاي") {
-        startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-            
+        button(col, "تفعيل الشريط (إمكانية الوصول)") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-                          button(col, "الألعاب") {
-            startActivity(Intent(this@SettingsActivity, GamesActivity::class.java))
-        }  
         setContentView(scroll)
-        
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
