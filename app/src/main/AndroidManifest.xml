@@ -1,19 +1,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
-    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
+
     <application
         android:label="MyLauncher"
         android:theme="@android:style/Theme.Wallpaper.NoTitleBar">
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -26,27 +32,32 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="إعدادات اللانشر"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <activity
             android:name=".NotificationsActivity"
             android:exported="false"
             android:label="الإشعارات"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <activity
-    android:name=".WifiShareActivity"
-    android:exported="false"
-    android:label="مشاركة الواي فاي"
-    android:theme="@android:style/Theme.Material.NoActionBar" />
-        <service
-                    <activity
+            android:name=".WifiShareActivity"
+            android:exported="false"
+            android:label="مشاركة الواي فاي"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <activity
             android:name=".GamesActivity"
             android:exported="false"
             android:label="الألعاب"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <service
             android:name=".NotifService"
             android:exported="true"
             android:label="MyLauncher"
@@ -55,6 +66,7 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
         <service
             android:name=".BarService"
             android:exported="true"
@@ -67,5 +79,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/bar_service" />
         </service>
+
     </application>
 </manifest>
