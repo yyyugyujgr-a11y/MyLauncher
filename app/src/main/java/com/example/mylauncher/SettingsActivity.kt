@@ -163,7 +163,7 @@ class SettingsActivity : Activity() {
             startActivity(Intent(this@SettingsActivity, GamesActivity::class.java))
         }  
         setContentView(scroll)
-        }
+        
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
